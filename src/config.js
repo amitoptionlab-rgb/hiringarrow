@@ -24,6 +24,8 @@ export const config = {
   blockFreeEmail: e.BLOCK_FREE_EMAIL !== 'false',   // signups need a company email; set BLOCK_FREE_EMAIL=false to allow free emails
   requireEmailVerify: e.REQUIRE_EMAIL_VERIFY === 'true',   // new signups must confirm their email before the first login
   brevo: { webhookSecret: e.BREVO_WEBHOOK_SECRET || '' },       // protects POST /webhooks/brevo
+  replyDomain: (e.REPLY_DOMAIN || '').trim().toLowerCase(),        // e.g. reply.hiringarrow.in. Empty = inbound replies OFF and Reply-To is left as it is
+  inboundSecret: e.INBOUND_WEBHOOK_SECRET || e.BREVO_WEBHOOK_SECRET || '',   // protects POST /webhooks/inbound
   snsVerify: e.SNS_VERIFY !== 'false',
   snsTopicArn: e.SNS_TOPIC_ARN || '',              // if set, /webhooks/ses accepts only this SNS topic
   ses: { region: e.AWS_REGION || '', accessKeyId: e.AWS_ACCESS_KEY_ID || '', secretAccessKey: e.AWS_SECRET_ACCESS_KEY || '', configurationSet: e.SES_CONFIGURATION_SET || '' },   // web service only: SES domain identities
