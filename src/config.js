@@ -18,6 +18,7 @@ export const config = {
   ai: { baseUrl: (e.AI_BASE_URL || '').replace(/\/$/, ''), model: e.AI_MODEL || 'llama3.1', key: e.AI_API_KEY || '' },
   systemFrom: e.SYSTEM_FROM || 'no-reply@localhost',
   sendRatePerSec: +e.SEND_RATE_PER_SEC || 10,
+  managedSenderDomain: (e.MANAGED_SENDER_DOMAIN || '').trim().toLowerCase(),   // optional: lets users send from <name>@this-domain with no DNS work (must be a SES-verified domain)
   requireDomainVerified: e.REQUIRE_DOMAIN_VERIFIED === 'true',
   verifyMx: e.VERIFY_MX === 'true',
   oneCompanyPerDomain: e.ONE_COMPANY_PER_DOMAIN !== 'false',   // a verified company domain can only have one account

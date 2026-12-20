@@ -26,6 +26,7 @@ import { verifyContacts } from './lib/verify-contacts.js';
 import { isFreeEmail } from './lib/email-policy.js';
 import { audit, auditMutations } from './lib/audit.js';
 import { sesEnabled, ensureIdentity, deleteIdentity, dkimRecords } from './lib/ses.js';
+import { managedAddress, isManagedDomain } from './lib/managed-sender.js';
 
 export const api = express.Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -105,7 +106,7 @@ api.get('/me', async (req, res) => {
     `SELECT u.email, u.role, t.id AS tenant_id, t.name, t.status, t.postal_address, t.daily_send_cap,
             p.code AS plan_code, p.name AS plan_name, p.price_inr, p.monthly_emails, p.max_contacts, p.features
      FROM users u JOIN tenants t ON t.id = u.tenant_id JOIN plans p ON p.id = t.plan_id WHERE u.id = $1`, [req.user.uid]);
-  res.json({ ...r, ai_mode: config.ai.baseUrl ? 'model' : 'builtin' });
+  res.json({ ...r, ai_mode: config.ai.baseUrl ? 'model' : 'builtin', managed_sender: managedAddress({ id: r.tenant_id, name: r.name }) });
 });
 
 api.patch('/tenant', async (req, res) => {
@@ -298,6 +299,7 @@ api.get('/domains', async (req, res) => {
 api.post('/domains', async (req, res) => {
   const domain = need(req.body.domain, 'Enter a domain.').toLowerCase().replace(/^.*@/, '');
   if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) throw new HttpError(400, 'That does not look like a domain, e.g. mail.example.com.');
+  if (isManagedDomain(domain)) throw new HttpError(400, 'That domain is run by Hiringarrow. Use the "Use Hiringarrow sending address" button in the campaign editor instead.');
   const { rows: [plan] } = await q(`SELECT p.max_domains FROM tenants t JOIN plans p ON p.id = t.plan_id WHERE t.id = $1`, [tid(req)]);
   const { rows: [{ n }] } = await q('SELECT count(*)::int AS n FROM sending_domains WHERE tenant_id = $1', [tid(req)]);
   if (n >= plan.max_domains) throw new HttpError(402, `Your plan allows ${plan.max_domains} sending domain(s). Upgrade to add more.`);

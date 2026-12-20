@@ -235,7 +235,8 @@ async function campaignEditor(id) {
   <div class="panel"><div class="step"><b>1</b><h2>Sender</h2></div>
     <div class="row"><label>From name<input name="from_name" value="${esc(v.from_name)}" required></label>
     <label>From email<input name="from_email" type="email" value="${esc(v.from_email)}" required placeholder="news@yourdomain.com" list="doms"></label></div>
-    <div class="row"><label>Reply-To (optional)<input name="reply_to" type="email" value="${esc(v.reply_to || '')}" placeholder="you@yourcompany.com"><span class="muted small">Where replies go. Leave empty to use the From email.</span></label></div>
+    ${me.managed_sender ? `<div class="row"><div><button type="button" class="ghost small" data-act="use-managed">Use Hiringarrow sending address</button> <span class="muted small">No DNS setup needed. Replies come to your own inbox (Reply-To).</span></div></div>` : ''}
+    <div class="row"><label>Reply-To (optional)<input name="reply_to" type="email" value="${esc(v.reply_to || '')}" placeholder="you@yourcompany.com"><span class="muted small">Where replies go. Leave empty to use the From email. Required when you use a Hiringarrow sending address.</span></label></div>
     <datalist id="doms">${domains.map((d) => `<option value="hello@${esc(d.domain)}">`).join('')}</datalist>
     </div><div class="panel"><div class="step"><b>2</b><h2>Subject and preview</h2></div><label>Subject line<input name="subject" value="${esc(v.subject)}" required maxlength="150" placeholder="What is in it for the reader?"></label><div class="tip" id="tip"></div>
     <label style="display:flex;gap:10px;align-items:center;font-weight:400"><input type="checkbox" id="ab" style="width:auto;margin:0" ${abOn ? 'checked' : ''}> Test two subject lines against each other</label>
@@ -1077,6 +1078,7 @@ document.addEventListener('click', (ev) => {
   if (act === 'seg-add') { ed.seg.rules.push({ field: 'engaged_within', value: '' }); renderSeg(); return; }
   if (act === 'seg-del') { ed.seg.rules.splice(+t.dataset.i, 1); renderSeg(); refreshCount(); return setDirty(true); }
   if (act === 'start-design') { ed.html = newDesign(t.dataset.tpl); mountDesign(); return setDirty(true); }
+  if (act === 'use-managed') { const f = form(); f.from_email.value = me.managed_sender; if (!f.reply_to.value.trim()) f.reply_to.value = me.email; f.from_email.dispatchEvent(new Event('input', { bubbles: true })); return setDirty(true); }
   if (act === 'ed-save') return done(() => saveCampaign());
   if (act === 'ed-test') return done(async () => { const cid = await saveCampaign(true); const r = await api(`/campaigns/${cid}/test`, { method: 'POST' }); toast('Test email sent to ' + r.sent_to); });
   if (act === 'ed-send') return reviewAndSend(t);
