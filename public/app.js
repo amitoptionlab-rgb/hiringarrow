@@ -320,16 +320,30 @@ async function saveCampaign(quiet) {
   return ed.id;
 }
 const issueList = (a, cls) => (a.length ? `<ul class="issues ${cls}">${a.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
+const FIXES = [
+  [/postal address/i, 'Open Settings, fill in “Postal address”, save, then come back and press Review again.', '#/settings', 'Open Settings'],
+  [/under Domains first|not verified yet/i, 'Finish the email domain steps. Once every record shows “found”, come back.', '#/domains', 'Open Email domain'],
+  [/free mailbox/i, 'Change the From address at the top of the editor to your company address, like hr@yourcompany.com.'],
+  [/valid From address/i, 'Type a full address in the From box, like hr@yourcompany.com.'],
+  [/subject line/i, 'Type a short subject in the Subject box at the top.'],
+  [/fake “?"?Re:/i, 'Delete “Re:” or “Fwd:” from the start of the subject. Inboxes treat it as a trick.'],
+  [/almost no text/i, 'Write at least 2 or 3 sentences. Emails made only of an image often go to spam.'],
+  [/URL shorteners/i, 'Paste the full website link instead of the short one.'],
+  [/Scripts, iframes/i, 'Open the Code tab and delete any script, iframe or form tags.'],
+  [/Spam score/i, 'Fix the yellow items in this list first, then press Review again.'],
+  [/Nobody matches/i, 'Import contacts, or loosen the filter you chose for this email.', '#/contacts', 'Open Contacts'],
+];
+const issueFix = (a, cls) => (a.length ? `<ul class="issues ${cls}">${a.map((x) => { const f = FIXES.find((y) => y[0].test(x)); return `<li>${esc(x)}${f ? `<span class="fix">How to fix: ${esc(f[1])}${f[2] ? ` <a href="${f[2]}" data-act="close">${esc(f[3])}</a>` : ''}</span>` : ''}</li>`; }).join('')}</ul>` : '');
 async function reviewAndSend(btn) {
   await busy(btn, async () => {
     const id = await saveCampaign(true); const body = collect();
     const [pf, aud] = await Promise.all([api(`/campaigns/${id}/preflight`, { method: 'POST' }), api('/audience/preview', { method: 'POST', body: { list_id: body.list_id, segment: body.segment, campaign_id: null } })]);
     const blocked = pf.errors.length || !aud.count;
     const cap = me.status === 'review' ? `<p class="small muted">Your account is under review, so sending to contacts is locked until we approve it. You can still send yourself a test.</p>` : '';
-    modal(`<h2>${blocked ? 'Fix a few things first' : `Send to ${num(aud.count)} ${aud.count === 1 ? 'person' : 'people'}?`}</h2>
+    modal(`<h2>${blocked ? `Fix ${pf.errors.length + (aud.count ? 0 : 1)} ${pf.errors.length + (aud.count ? 0 : 1) === 1 ? 'thing' : 'things'} before sending` : `Send to ${num(aud.count)} ${aud.count === 1 ? 'person' : 'people'}?`}</h2>
       <dl class="sumline"><dt>From</dt><dd>${esc(body.from_name)} &lt;${esc(body.from_email)}&gt;</dd><dt>Subject</dt><dd>${esc(body.subject)}${body.subject_b ? `<br>${esc(body.subject_b)} <span class="muted">(version B, ${body.ab_split}%)</span>` : ''}</dd>
       <dt>Audience</dt><dd>${num(aud.count)} ${body.segment ? 'matching your conditions' : 'subscribed contacts'}</dd><dt>Spam score</dt><dd>${pf.score}/10 ${pf.score < 3 ? '· looks safe' : ''}</dd></dl>
-      ${!aud.count ? '<ul class="issues err"><li>Nobody matches this audience yet.</li></ul>' : ''}${issueList(pf.errors, 'err')}${issueList(pf.warnings, 'warn')}${cap}
+      ${issueFix(aud.count ? [] : ['Nobody matches this audience yet.'], 'err')}${issueFix(pf.errors, 'err')}${issueFix(pf.warnings, 'warn')}${cap}
       ${blocked ? '<div class="actions"><button data-act="close">Back to editing</button></div>' : `<label style="margin-top:14px">Or schedule it for later<input type="datetime-local" id="when"></label>
       <div class="actions"><button class="ghost" data-act="close">Cancel</button><button class="ghost" data-act="do-schedule" data-id="${id}">Schedule</button><button data-act="do-send" data-id="${id}" autofocus>Send now</button></div>`}`);
   });
