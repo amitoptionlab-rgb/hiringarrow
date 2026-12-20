@@ -24,6 +24,10 @@ export const config = {
   blockFreeEmail: e.BLOCK_FREE_EMAIL !== 'false',   // signups need a company email; set BLOCK_FREE_EMAIL=false to allow free emails
   requireEmailVerify: e.REQUIRE_EMAIL_VERIFY === 'true',   // new signups must confirm their email before the first login
   brevo: { webhookSecret: e.BREVO_WEBHOOK_SECRET || '' },       // protects POST /webhooks/brevo
+  oauth: {                                         // social login; a provider is shown only when both values are set
+    google:   { id: e.GOOGLE_CLIENT_ID || '',   secret: e.GOOGLE_CLIENT_SECRET || '' },
+    linkedin: { id: e.LINKEDIN_CLIENT_ID || '', secret: e.LINKEDIN_CLIENT_SECRET || '' },
+  },
   snsVerify: e.SNS_VERIFY !== 'false',
   snsTopicArn: e.SNS_TOPIC_ARN || '',              // if set, /webhooks/ses accepts only this SNS topic
   ses: { region: e.AWS_REGION || '', accessKeyId: e.AWS_ACCESS_KEY_ID || '', secretAccessKey: e.AWS_SECRET_ACCESS_KEY || '', configurationSet: e.SES_CONFIGURATION_SET || '' },   // web service only: SES domain identities

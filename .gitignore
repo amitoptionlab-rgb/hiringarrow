@@ -12,3 +12,4 @@ patch-*.mjs
 social-login.mjs
 batch*-info*.txt
 *.bak
+client_secret*.json

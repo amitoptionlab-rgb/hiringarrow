@@ -429,3 +429,10 @@ body::before{content:"";position:fixed;left:0;top:0;bottom:0;width:50%;z-index:0
 .cd-exit{display:none}
 .cd-prev:fullscreen .cd-exit{display:block;position:fixed;top:12px;right:16px;z-index:5;padding:8px 18px;border:1px solid rgba(128,128,128,.5);border-radius:8px;background:#fff;color:#111;cursor:pointer;font:inherit}
 .cd-prev:fullscreen .cd-open{right:170px}
+/* social login */
+.sso{display:flex;flex-direction:column;gap:10px;margin-bottom:6px}
+.sso a{display:flex;align-items:center;justify-content:center;gap:10px;padding:10px 14px;border:1px solid var(--line);border-radius:4px;background:var(--field);color:var(--text);text-decoration:none;font-weight:500}
+.sso a:hover{border-color:var(--teal);background:var(--hover)}
+.sso svg{width:18px;height:18px;flex:none}
+.or{display:flex;align-items:center;gap:12px;color:var(--muted);font-size:.85rem;margin:14px 0}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
