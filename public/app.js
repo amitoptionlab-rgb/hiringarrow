@@ -79,7 +79,7 @@ function authView(mode = 'login') {
 }
 
 // ---------- shell ----------
-const NAV = [['overview', 'Overview'], ['campaigns', 'Campaigns'], ['automations', 'Journeys'], ['contacts', 'Contacts'], ['consultants', 'Consultants'], ['domains', 'Domains'], ['plan', 'Plan'], ['settings', 'Settings']];
+const NAV = [['overview', 'Overview'], ['campaigns', 'Campaigns'], ['automations', 'Automatic emails'], ['contacts', 'Contacts'], ['consultants', 'Consultants'], ['domains', 'Email domain'], ['plan', 'Plan'], ['settings', 'Settings']];
 async function shell(route, html) {
   $('#app').innerHTML = `<div class="shell"><nav class="rail" aria-label="Main"><div class="brand">HiringArrow</div>
     ${NAV.map(([k, l]) => `<a href="#/${k}" class="${route === k ? 'on' : ''}" ${route === k ? 'aria-current="page"' : ''}>${l}</a>`).join('')}
@@ -100,16 +100,17 @@ function meter(label, value, limit, fmt, hint) {
 }
 function checklist(c) {
   const steps = [
-    [c.has_address, 'Add your business postal address', '#/settings', 'Required in every email footer by anti-spam laws.'],
-    [c.has_domain, 'Add your sending domain', '#/domains', 'Use a subdomain such as mail.yourbrand.com.'],
-    [c.domain_verified, 'Verify SPF and DKIM', '#/domains', 'Without these, Gmail and Outlook send you to spam.'],
-    [c.has_contacts, 'Import people who agreed to hear from you', '#/contacts', 'Upload a file with email addresses.'],
-    [c.has_campaign, 'Create your first campaign', '#/campaigns/new', 'Pick a template and edit it.'],
+    [c.has_address, 'Add your business postal address', '#/settings', 'Required in every email footer by anti-spam law.'],
+    [c.has_domain, 'Add your company email domain', '#/domains', 'Example: yourcompany.com. People will see your own address, like hr@yourcompany.com.'],
+    [c.domain_verified, 'Prove the domain is yours', '#/domains', 'Copy 4 records into your domain provider, then press Check. Without this, mail goes to spam.'],
+    [c.has_contacts, 'Import your contacts', '#/contacts', 'Upload a CSV or Excel file with people who agreed to hear from you.'],
+    [c.has_campaign, 'Create your first email', '#/campaigns/new', 'Pick a template and edit it.'],
     [c.has_sent, 'Send it', '#/campaigns', 'Send a test to yourself first.'],
   ];
   const done = steps.filter((s) => s[0]).length;
   if (done === steps.length) return '';
   return `<div class="panel"><h2>Get ready to send <span class="muted" style="font-weight:400">· ${done} of ${steps.length} done</span></h2><div class="progress"><i style="width:${100 * done / steps.length}%"></i></div>
+  ${(() => { const n = steps.find((x) => !x[0]); return n ? `<a class="btn nextstep" href="${n[2]}">Next: ${esc(n[1])} →</a>` : ''; })()}
   <ul class="todo">${steps.map(([ok, t, href, d]) => `<li class="${ok ? 'done' : ''}"><span class="tick" aria-hidden="true">${ok ? '✓' : ''}</span><span class="t">${ok ? esc(t) : `<a href="${href}">${esc(t)}</a>`}</span>${ok ? '' : `<span class="muted small">${esc(d)}</span>`}</li>`).join('')}</ul></div>`;
 }
 function dashPanels(d) {
@@ -371,21 +372,25 @@ async function contacts() {
 }
 
 // ---------- domains ----------
+const dnsRes = {};
 async function domains() {
   const ds = await api('/domains');
-  const yn = (b) => `<span class="badge ${b ? 'ok' : 'no'}">${b ? 'found' : 'missing'}</span>`;
-  const rec = (r) => `<tr><td><code>${esc(r.type)}</code></td><td><code>${esc(r.host)}</code></td><td><code>${esc(r.value)}</code></td></tr>`;
-  const todo = ds.filter((d) => !d.verified_at);
-  await shell('domains', `<div class="head"><div><h1>Sending domains</h1><p class="muted">Gmail, Outlook and Yahoo check these records. Without them your email goes to spam.</p></div></div>
-  <div class="panel">${ds.length ? `<div class="tablewrap"><table><thead><tr><th>Domain</th><th>DKIM</th><th>SPF</th><th>DMARC</th><th></th></tr></thead><tbody>${ds.map((d) => `<tr><td><b>${esc(d.domain)}</b><br>${d.verified_at ? '<span class="badge ok">verified</span>' : '<span class="badge pending">not verified</span>'}</td><td>${yn(d.dkim_ok)}</td><td>${yn(d.spf_ok)}</td><td>${yn(d.dmarc_ok)}</td>
-  <td class="n"><button class="small" data-act="dnscheck" data-id="${d.id}">Check DNS</button> <button class="small danger" data-act="deldomain" data-id="${d.id}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">No domains yet.</p>'}
-  <form data-form="domain" class="actions" style="margin-top:14px"><input name="domain" placeholder="mail.yourbrand.com" required style="max-width:280px;margin:0"><button>Add domain</button></form></div>
-  ${todo.map((d) => `<div class="panel"><h2>DNS records for ${esc(d.domain)}</h2><p>Add these records at your domain provider, wait a few minutes, then press Check DNS. The TXT record proves you own the domain. The CNAME records let Amazon SES sign your email (DKIM).</p>
-  <div class="tablewrap"><table><thead><tr><th>Type</th><th>Name</th><th>Value</th></tr></thead><tbody>${[d.ownership_record, ...(d.dkim_records || [])].map(rec).join('')}</tbody></table></div>
-  ${(d.dkim_records || []).length ? '' : '<p class="muted">The DKIM records appear after you press Check DNS once.</p>'}</div>`).join('')}
-  <div class="panel"><h2>Recommended</h2>
-  <p><b>DMARC</b> (TXT on <code>_dmarc.yourbrand.com</code>): <code>v=DMARC1; p=none; rua=mailto:dmarc@yourbrand.com</code>. Move to <code>p=quarantine</code> after a few weeks of clean reports.</p>
-  <p class="muted">Use a subdomain like <code>mail.yourbrand.com</code> for marketing so your main domain's reputation stays safe.</p></div>`);
+  const st = (ok, known) => !known ? '<span class="badge pending">not checked yet</span>' : `<span class="badge ${ok ? 'ok' : 'no'}">${ok ? '✓ found' : 'not found yet'}</span>`;
+  const cp = (v) => `<button type="button" class="small ghost" data-act="copy-text" data-v="${esc(v)}">Copy</button>`;
+  const rec = (r, ok, known) => `<tr><td><code>${esc(r.type)}</code></td><td><code>${esc(r.host)}</code><br>${cp(r.host)}</td><td><code>${esc(r.value)}</code><br>${cp(r.value)}</td><td>${st(ok, known)}</td></tr>`;
+  const ready = ds.filter((d) => d.verified_at), todo = ds.filter((d) => !d.verified_at);
+  await shell('domains', `<div class="head"><div><h1>Your email domain</h1><p class="muted">People will see your own address (like hr@yourcompany.com), not ours. To keep it out of spam, prove you own the domain. It takes 3 steps.</p></div></div>
+  ${ready.map((d) => `<div class="panel"><h2>✓ ${esc(d.domain)} is ready</h2><p>You can now send from any address at <b>${esc(d.domain)}</b>, for example <code>hr@${esc(d.domain)}</code>.</p>
+  <div class="actions"><a class="btn" href="#/campaigns/new" style="text-decoration:none">Create an email</a><button class="small danger ghost" data-act="deldomain" data-id="${d.id}">Remove domain</button></div></div>`).join('')}
+  <div class="panel"><h2>Step 1 · Add your domain</h2><p class="muted">Type the part after the @ in your company email. For hr@acmehire.com that is <b>acmehire.com</b>.</p>
+  <form data-form="domain" class="actions" style="margin-top:8px"><input name="domain" placeholder="yourcompany.com" required style="max-width:280px;margin:0"><button>Add domain</button></form></div>
+  ${todo.map((d) => { const r = dnsRes[d.id], known = !!r; return `<div class="panel"><h2>Step 2 · Add these 4 records for ${esc(d.domain)}</h2>
+  <p>Open the website where you bought the domain (GoDaddy, Cloudflare, Hostinger, BigRock and so on), go to <b>DNS settings</b>, and add each row below. Use the Copy buttons. Changes can take 5 to 30 minutes.</p>
+  <div class="tablewrap"><table class="dnsrec"><thead><tr><th>Type</th><th>Name / Host</th><th>Value</th><th>Status</th></tr></thead><tbody>${[rec(d.ownership_record, known && r.owner, known), ...(d.dkim_records || []).map((x) => rec(x, known && r.dkim, known))].join('')}</tbody></table></div>
+  ${(d.dkim_records || []).length ? '' : '<p class="muted">3 more records (CNAME) will appear here after you press the button below once.</p>'}
+  <h2 style="margin-top:16px">Step 3 · Check</h2><div class="actions"><button data-act="dnscheck" data-id="${d.id}">I added them. Check now</button><button class="small danger ghost" data-act="deldomain" data-id="${d.id}">Remove domain</button></div></div>`; }).join('')}
+  <div class="panel"><h2>Optional, but better for inbox placement</h2>
+  <p>Add a <b>DMARC</b> record (TXT on <code>_dmarc.yourcompany.com</code>): <code>v=DMARC1; p=none; rua=mailto:dmarc@yourcompany.com</code>. After a few weeks of clean reports, change <code>p=none</code> to <code>p=quarantine</code>.</p></div>`);
 }
 
 // ---------- plan & settings ----------
@@ -445,7 +450,7 @@ const jr = { id: null, a: null, report: null, status: 'draft', dirty: false, tem
 
 async function journeysList() {
   const [list, lists] = await Promise.all([api('/automations'), api('/lists').catch(() => [])]);
-  await shell('automations', `<div class="head"><div><h1>Journeys</h1><p class="muted">Automatic emails that send themselves when something happens.</p></div><a class="btn" href="#/automations/new" style="text-decoration:none">New journey</a></div>
+  await shell('automations', `<div class="head"><div><h1>Automatic emails</h1><p class="muted">Automatic emails that send themselves when something happens.</p></div><a class="btn" href="#/automations/new" style="text-decoration:none">New journey</a></div>
   ${list.length ? `<div class="panel"><div class="tablewrap"><table><thead><tr><th>Journey</th><th>Starts when</th><th>Status</th><th class="n">Steps</th><th class="n">Entered</th><th class="n">In progress</th><th class="n">Finished</th><th></th></tr></thead><tbody>${list.map((a) => `<tr><td><a href="#/automations/${a.id}">${esc(a.name)}</a></td><td>${esc(triggerText(a.trigger_cfg, lists))}</td><td><span class="badge ${a.status === 'active' ? 'active' : a.status === 'paused' ? 'paused' : ''}">${a.status === 'active' ? 'on' : a.status}</span></td><td class="n">${a.step_count}</td><td class="n">${num(a.entered)}</td><td class="n">${num(a.active)}</td><td class="n">${num(a.completed)}</td><td class="n">${a.status === 'active' ? `<button class="small ghost" data-act="j-pause-list" data-id="${a.id}">Pause</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>` : ''}
   <div class="panel"><h2>${list.length ? 'Start from a template' : 'Build your first journey'}</h2><p class="muted">Pick one and change anything. Nothing sends until you turn it on.</p>
   <div class="plans">${Object.entries(JTEMPLATES).map(([k, t]) => `<div class="plan"><b>${esc(t[0])}</b><p class="muted small">${esc(t[1])}</p><button class="ghost" data-act="j-template" data-k="${k}">Use this</button></div>`).join('')}</div></div>`);
@@ -1003,6 +1008,7 @@ document.addEventListener('click', (ev) => {
   const { act, id } = t.dataset;
   const done = (fn) => busy(t, fn);
   if (act === 'close') { const fresh = !!$('#newkey'); closeModal(); if (fresh) render(); return; }
+  if (act === 'copy-text') { navigator.clipboard?.writeText(t.dataset.v || ''); return toast('Copied.'); }
   if (act === 'copy-key') { navigator.clipboard?.writeText($('#newkey').textContent); return toast('Copied.'); }
   if (act === 'logout') return logout();
   if (act === 'theme') { setTheme(getTheme() === 'dark' ? 'light' : 'dark'); return render(); }
@@ -1019,7 +1025,8 @@ document.addEventListener('click', (ev) => {
   if (act === 'deldomain') return done(async () => { await api('/domains/' + id, { method: 'DELETE' }); render(); });
   if (act === 'dnscheck') return done(async () => {
     const r = await api(`/domains/${id}/check`, { method: 'POST' });
-    toast(r.verified ? 'Domain verified.' : (!r.owner ? 'Ownership TXT record not found yet. DNS can take a few minutes.' : (r.ses_dkim_status !== 'SUCCESS' ? 'DKIM CNAME records are not verified yet. DNS can take a few minutes.' : 'Some records are still missing. DNS can take a few minutes.')), !r.verified); render();
+    dnsRes[id] = r;
+    toast(r.verified ? 'Done. Your domain is verified.' : (!r.owner ? 'We could not find the ownership (TXT) record yet. DNS can take 5 to 30 minutes, try again soon.' : (r.ses_dkim_status !== 'SUCCESS' ? 'Ownership found. Still waiting for the 3 CNAME records. DNS can take up to 30 minutes.' : 'Some records are still missing. DNS can take 5 to 30 minutes.')), !r.verified); render();
   });
   if (act === 'subscribe') return done(async () => {
     const r = await api('/billing/subscribe', { method: 'POST', body: { plan_code: t.dataset.code } });
