@@ -4,11 +4,16 @@ import { enqueueMessages } from '../queue.js';
 import { preflight } from './preflight.js';
 import { allowance } from './limits.js';
 import { audience } from './audience.js';
+import { isManagedDomain, managedChecks } from './managed-sender.js';
 
 export async function runPreflight(tenantId, c) {
-  const { rows: [tenant] } = await q('SELECT postal_address FROM tenants WHERE id = $1', [tenantId]);
-  const { rows: [domain] } = await q('SELECT * FROM sending_domains WHERE tenant_id = $1 AND domain = $2', [tenantId, c.from_email.split('@')[1] || '']);
+  const { rows: [tenant] } = await q('SELECT id, name, created_at, postal_address FROM tenants WHERE id = $1', [tenantId]);
+  const fromDomain = c.from_email.split('@')[1] || '';
+  const managed = isManagedDomain(fromDomain) ? managedChecks({ tenant, fromEmail: c.from_email, replyTo: c.reply_to }) : null;
+  const { rows: [realDomain] } = managed ? { rows: [] } : await q('SELECT * FROM sending_domains WHERE tenant_id = $1 AND domain = $2', [tenantId, fromDomain]);
+  const domain = managed ? managed.domain : realDomain;
   const r = preflight({ subject: c.subject, subjectB: c.subject_b, html: c.html, fromEmail: c.from_email, tenant, domain });
+  if (managed?.errors.length) { r.errors.push(...managed.errors); r.ok = false; }
   try {
     const { count } = await audience({ tenantId, listId: c.list_id, segment: c.segment, campaignId: c.id, countOnly: true, onlyVerification: 'risky' });
     if (count > 0) r.warnings.push(count + ' risky address' + (count === 1 ? '' : 'es') + ' in this audience (possible typos or role addresses like info@). They will still be sent to; check the Contacts page.');
