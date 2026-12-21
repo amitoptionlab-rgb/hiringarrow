@@ -8,6 +8,9 @@ const check = (name, ok, extra) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${nam
 check('location in sentence', findLocation('Onsite in Fort Worth, TX. Long term.')?.city === 'Fort Worth');
 check('full state name', findLocation('Location: Austin, Texas')?.state === 'TX');
 check('", or" is not Oregon', findLocation('Java, or Portland style') === null);
+check('location label without comma', findLocation('Location: Iselin NJ (Hybrid)')?.city === 'Iselin');
+check('signature address ignored', findLocation('Java developer, remote team.\n\nThank you.\nBhavesh\n120 Wood Ave S, Iselin, NJ 08830') === null);
+check('label wins over other places', findLocation('Client HQ Austin, TX\nLocation: Dallas, TX')?.city === 'Dallas');
 const jd = parseJd('Role: Java Developer\nLocation: Dallas, TX (Hybrid)\nRequired: Java, 5+ years of AWS. Kafka.', dict);
 check('skill years', jd.skill_years.aws === 5 && !jd.skill_years.java, jd.skill_years);
 const resume = `Experience
