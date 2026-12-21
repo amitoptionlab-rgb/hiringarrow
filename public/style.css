@@ -441,3 +441,8 @@ body::before{content:"";position:fixed;left:0;top:0;bottom:0;width:50%;z-index:0
 .nextstep{display:inline-block;margin:6px 0 14px;text-decoration:none}
 .dnsrec td{vertical-align:top;word-break:break-all}
 .dnsrec td code{font-size:.85rem}
+
+.cm-more{margin-top:12px}
+.cm-more>summary,.cm-out>summary{cursor:pointer;padding:4px 0}
+.cm-more>summary{color:#1f5fa8;font-weight:600}
+[data-theme=dark] .cm-more>summary{color:#8cc4ff}
