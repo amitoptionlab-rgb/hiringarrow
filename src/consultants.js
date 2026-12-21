@@ -3,6 +3,8 @@ import rateLimit from 'express-rate-limit';
 import { q, tx, HttpError } from './db.js';
 import multer from 'multer';
 import { parseJd, scoreCandidate, hasTerm } from './lib/jd.js';
+import { buildSourcing, searchLinkedin, searchGithub } from './lib/sourcing.js';
+import { config } from './config.js';
 
 // Consultant profiles: add/edit your own, search public ones across tenants.
 // Mounted by api.js AFTER its auth middleware, so req.user = { uid, tid, role } is always set.
@@ -210,6 +212,24 @@ consultants.post('/match', searchLimiter, async (req, res) => {
   };
   scored = scored.sort(Object.hasOwn(SORTS, b.sort) ? SORTS[b.sort] : SORTS.best).slice(0, 25);
   res.json({ skills_used: sk, jd, titles_found: jd.titles, capped: rows.length === CAP, skill_aliases: Object.fromEntries(sk.map((s) => [s, Object.hasOwn(SKILLS, s) ? SKILLS[s] : []])), rows: scored.map(view) });
+});
+
+// ---------- profiles outside our database ----------
+// Live API calls can cost money, so they need an approved account and have a tighter limit.
+const sourceLimiter = limiter(20, 60 * 60 * 1000, 'Too many outside searches. Try again in an hour.');
+consultants.post('/source', sourceLimiter, async (req, res) => {
+  const s = buildSourcing(req.body || {});
+  if (!s.skills.length) bad('Choose at least one skill.');
+  const out = { links: s.links, linkedin: null, github: null, notes: [] };
+  if (await canSeeOthers(req)) {
+    const run = async (name, fn) => { try { out[name] = await fn(); } catch (e) { out.notes.push(`${name}: ${e.message}`); } };
+    await Promise.all([
+      config.braveKey && run('linkedin', () => searchLinkedin(s.queries.linkedin, s.skills, config.braveKey)),
+      s.queries.github && run('github', () => searchGithub(s.queries.github, config.githubToken)),
+    ]);
+    if (!config.braveKey) out.notes.push('LinkedIn results inside the app are off (BRAVE_API_KEY not set). Use the X-ray link.');
+  } else out.notes.push('Results inside the app need an approved account. The links work now.');
+  res.json(out);
 });
 
 // ---------- my profiles ----------

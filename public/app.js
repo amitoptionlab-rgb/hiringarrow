@@ -696,7 +696,8 @@ function cBoolDraw() {
     <div class="actions" style="margin:8px 0;align-items:center">${used.map((s, i) => `<label style="display:inline-flex;gap:6px;align-items:center;margin:0;white-space:nowrap"><input type="checkbox" class="bmust" data-c="bool" data-s="${esc(s)}"${i < 3 ? ' checked' : ''}> ${esc(s)}</label>`).join('')}</div>
     <label>Job titles (optional, comma separated)<input id="cb-titles" value="${esc((CS.match?.titles_found || []).join(', '))}" placeholder="data analyst, analytics consultant"></label>
     <div class="actions" style="margin:8px 0"><button type="button" class="ghost small" data-c="bool">Rebuild</button></div>
-    ${[['short', 'Short (free LinkedIn search: must-have skills only)'], ['full', 'Full (Recruiter / Sales Navigator)'], ['xray', 'Google X-ray']].map(area).join('')}</div>`;
+    ${[['short', 'Short (free LinkedIn search: must-have skills only)'], ['full', 'Full (Recruiter / Sales Navigator)'], ['xray', 'Google X-ray']].map(area).join('')}
+    <div class="actions" style="margin:8px 0"><button type="button" data-c="source">Find profiles outside (ticked skills)</button></div><div id="cm-source"></div></div>`;
   cBoolBuild();
 }
 
@@ -717,6 +718,17 @@ function cBoolBuild() {
   $('#cb-full').value = full;
   $('#cb-short').value = must.map(cBq).join(' AND ');
   $('#cb-xray').value = full ? 'site:linkedin.com/in ' + full + ' -recruiter -staffing' : '';
+}
+
+async function cRunSource() {
+  const skills = [...document.querySelectorAll('.bmust:checked')].map((b) => b.dataset.s);
+  if (!skills.length) throw new Error('Tick at least one skill.');
+  const titles = ($('#cb-titles')?.value || '').split(/[,;|]/).map((x) => x.trim()).filter(Boolean);
+  const location = ($('#cm-city')?.value || '').trim() || ($('#cm-state')?.value || '').trim();
+  const r = await api('/consultants/source', { method: 'POST', body: { skills, titles, location } });
+  const a = (url, text) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
+  const block = (name, rows) => (rows === null ? '' : `<p style="margin:10px 0 4px"><b>${name}</b> (${rows.length})</p>${rows.map((x) => `<div class="small" style="margin:0 0 8px">${a(x.url, x.title)}${x.matched ? ` <span class="badge">${x.matched.length}/${Math.min(skills.length, 4)} skills seen</span>` : ''}${x.snippet ? `<div class="muted">${esc(x.snippet)}</div>` : ''}</div>`).join('') || '<div class="muted small">No profiles found. Untick a skill or clear the location.</div>'}`);
+  $('#cm-source').innerHTML = `<div class="actions" style="margin:6px 0">${r.links.map((l) => a(l.url, l.label)).join(' · ')}</div>${block('LinkedIn', r.linkedin)}${block('GitHub', r.github)}${r.notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('')}<p class="muted small">These are leads, not verified matches. Do not send bulk email to addresses taken from GitHub or other profiles.</p>`;
 }
 
 async function cBoolCopy(k) {
@@ -967,6 +979,7 @@ document.addEventListener('click', (ev) => {
   if (c === 'search') return busy(t, () => cRunSearch(1));
   if (c === 'match') return busy(t, cRunMatch);
   if (c === 'bool') return cBoolBuild();
+  if (c === 'source') return busy(t, cRunSource);
   if (c === 'bcopy') return busy(t, () => cBoolCopy(t.dataset.k));
   if (c === 'page') return busy(t, () => cRunSearch(+t.dataset.p));
   if (c === 'save') return busy(t, async () => {
