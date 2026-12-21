@@ -11,40 +11,50 @@ const validate = (m) => new Promise((resolve, reject) => validator.validate(m, (
 
 // Amazon SES -> SNS -> here. Set the SNS topic to deliver to POST /webhooks/ses
 webhooks.post('/ses', express.text({ type: '*/*', limit: '1mb' }), async (req, res) => {
-  let body;
-  try { body = JSON.parse(req.body); } catch { return res.status(400).end(); }
-  try { if (config.snsVerify) await validate(body); } catch { return res.status(403).end(); }
-  if (config.snsTopicArn && body.TopicArn !== config.snsTopicArn) return res.status(403).end();
+  try {
+    let body;
+    try { body = JSON.parse(req.body); } catch { return res.status(400).end(); }
+    try { if (config.snsVerify) await validate(body); } catch { return res.status(403).end(); }
+    if (config.snsTopicArn && body.TopicArn !== config.snsTopicArn) return res.status(403).end();
 
-  if (body.Type === 'SubscriptionConfirmation') {
-    if (/^https:\/\/sns\.[a-z0-9-]+\.amazonaws\.com(\.cn)?\//.test(body.SubscribeURL || '')) await fetch(body.SubscribeURL);
-    return res.end();
-  }
-  if (body.Type !== 'Notification') return res.end();
-
-  let n; try { n = JSON.parse(body.Message); } catch { return res.end(); }
-  const type = n.notificationType || n.eventType;
-  const { rows: [m] } = await q(
-    `SELECT m.id, m.tenant_id, c.email FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.provider_msg_id = $1`, [n.mail?.messageId]);
-  if (!m) return res.end();
-  const ev = (t, meta) => q(`INSERT INTO events (tenant_id, message_id, type, meta) VALUES ($1, $2, $3, $4)`, [m.tenant_id, m.id, t, meta]);
-
-  if (type === 'Bounce') {
-    const permanent = n.bounce?.bounceType === 'Permanent';
-    await ev('bounce', { type: n.bounce?.bounceType, sub: n.bounce?.bounceSubType });
-    if (permanent) {
-      await q(`UPDATE messages SET status = 'bounced' WHERE id = $1`, [m.id]);
-      await suppress(m.tenant_id, m.email, 'hard_bounce', 'bounced');
+    if (body.Type === 'SubscriptionConfirmation') {
+      if (/^https:\/\/sns\.[a-z0-9-]+\.amazonaws\.com(\.cn)?\//.test(body.SubscribeURL || '')) await fetch(body.SubscribeURL);
+      return res.end();
     }
-  } else if (type === 'Complaint') {
-    await ev('complaint', { feedback: n.complaint?.complaintFeedbackType });
-    await q(`UPDATE messages SET status = 'complained' WHERE id = $1`, [m.id]);
-    await suppress(m.tenant_id, m.email, 'complaint', 'complained');
-  } else if (type === 'Delivery') {
-    await ev('delivered', null);
-    await q(`UPDATE messages SET status = 'delivered' WHERE id = $1 AND status = 'sent'`, [m.id]);
+    if (body.Type !== 'Notification') return res.end();
+
+    let n; try { n = JSON.parse(body.Message); } catch { return res.end(); }
+    const type = n.notificationType || n.eventType;
+    const { rows: [m] } = await q(
+      `SELECT m.id, m.tenant_id, c.email FROM messages m JOIN contacts c ON c.id = m.contact_id WHERE m.provider_msg_id = $1`, [n.mail?.messageId]);
+    // Message not saved in DB yet (event arrived before provider_msg_id was written): 404 so SNS retries later.
+    if (!m) return res.status(404).end();
+
+    const ev = (t, meta) => q(`INSERT INTO events (tenant_id, message_id, type, meta) VALUES ($1, $2, $3, $4)`, [m.tenant_id, m.id, t, meta]);
+
+    // SNS can deliver the same notification more than once. The status change and the event row are written in one
+    // statement, so a repeat finds the status already set and records nothing.
+    const once = (status, t, meta, when = 'status <> $2') => q(
+      `WITH changed AS (UPDATE messages SET status = $2 WHERE id = $1 AND ${when} RETURNING id, tenant_id)
+       INSERT INTO events (tenant_id, message_id, type, meta) SELECT tenant_id, id, $3, $4 FROM changed`, [m.id, status, t, meta]);
+
+    if (type === 'Bounce') {
+      const meta = { type: n.bounce?.bounceType, sub: n.bounce?.bounceSubType };
+      if (n.bounce?.bounceType === 'Permanent') {
+        await suppress(m.tenant_id, m.email, 'hard_bounce', 'bounced');
+        await once('bounced', 'bounce', meta);
+      } else await ev('bounce', meta);
+    } else if (type === 'Complaint') {
+      await suppress(m.tenant_id, m.email, 'complaint', 'complained');
+      await once('complained', 'complaint', { feedback: n.complaint?.complaintFeedbackType });
+    } else if (type === 'Delivery') {
+      await once('delivered', 'delivered', null, "status = 'sent'");
+    }
+    res.end();
+  } catch (e) {
+    console.error('[ses]', e.message);
+    res.status(500).end();
   }
-  res.end();
 });
 
 // Razorpay subscription events. Configure the webhook secret in the Razorpay dashboard.
