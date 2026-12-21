@@ -3,14 +3,56 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HiringArrow · Email sending</title>
+<title>HiringArrow · Email campaigns for recruiters</title>
+<meta name="description" content="Send hiring emails to contacts who agreed to hear from you. Unsubscribe, bounce and complaint handling built in.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/landing.css">
 </head>
 <body>
 <div id="app"></div>
+<main id="landing">
+<section>
+<h2>From contact list to replies</h2>
+<ol class="flow">
+<li><h3>Import your contacts</h3><p>Upload a CSV or Excel file and confirm these people agreed to hear from you.</p></li>
+<li><h3>Write and check</h3><p>Start from a template, see a spam score, and send a test to yourself.</p></li>
+<li><h3>Send and follow up</h3><p>Replies go to your inbox. Opens, clicks and bounces show on the campaign page.</p></li>
+</ol>
+</section>
+<section>
+<h2>What is inside</h2>
+<dl class="feat">
+<div><dt>Your own sender</dt><dd>Verify your company domain, or start with a HiringArrow address and your Reply-To.</dd></div>
+<div><dt>Audience filters</dt><dd>Send to a list, or only to the people who match your conditions.</dd></div>
+<div><dt>Subject line tests</dt><dd>Try two subject lines against each other.</dd></div>
+<div><dt>Automatic emails</dt><dd>Set up follow-ups that send without manual work.</dd></div>
+<div><dt>Consultant profiles</dt><dd>Keep consultant details and resumes in one place.</dd></div>
+<div><dt>Campaign reports</dt><dd>Sent, delivered, opened, clicked, bounced and unsubscribed.</dd></div>
+</dl>
+</section>
+<section class="rules">
+<h2>Rules that protect your sender reputation</h2>
+<ul>
+<li>Only send to people who agreed to receive your email. Bought or scraped lists are not allowed.</li>
+<li>Every campaign carries an unsubscribe link, and unsubscribed people are skipped.</li>
+<li>Hard bounces and spam complaints are suppressed automatically.</li>
+<li>Sending pauses automatically when the bounce rate gets too high.</li>
+</ul>
+</section>
+<section>
+<h2>Questions</h2>
+<details><summary>Can I use my own company email address?</summary><p>Yes. Add your domain and copy the DNS records into your domain provider.</p></details>
+<details><summary>Where do replies go?</summary><p>To the Reply-To address you set, or your From address if you leave it empty.</p></details>
+<details><summary>I received an email and want it to stop</summary><p>Use the unsubscribe link at the bottom of that email, or write to <a href="mailto:help@hiringarrow.in">help@hiringarrow.in</a>.</p></details>
+</section>
+<footer>
+<span>HiringArrow</span>
+<a href="/privacy.html">Privacy</a><a href="/terms.html">Terms</a><a href="mailto:help@hiringarrow.in">Contact</a>
+</footer>
+</main>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/app.js" type="module"></script>
 </body>
