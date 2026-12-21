@@ -2,6 +2,7 @@ import express from 'express';
 import rateLimit from 'express-rate-limit';
 import { q, tx, HttpError } from './db.js';
 import multer from 'multer';
+import { parseJd, scoreCandidate, hasTerm } from './lib/jd.js';
 
 // Consultant profiles: add/edit your own, search public ones across tenants.
 // Mounted by api.js AFTER its auth middleware, so req.user = { uid, tid, role } is always set.
@@ -110,7 +111,7 @@ consultants.get('/search', searchLimiter, async (req, res) => {
   res.json({ rows: rows.map(({ score: _s, ...r }) => view(r)), total, page, size, searched_others: others });
 });
 
-// ---------- JD match: rank available profiles by how many JD skills they cover ----------
+// ---------- JD match: score available profiles against the JD (skill tags + resume text) ----------
 // Built-in skills dictionary (canonical -> aliases). Extend freely; all lowercase.
 const SKILLS = {
   'java': [], 'javascript': ['js'], 'typescript': [], 'python': [], 'sql': [], 'pl/sql': ['plsql'], 't-sql': ['tsql'],
@@ -142,14 +143,10 @@ Object.assign(SKILLS, {
   'project management': [], 'ecommerce': ['e-commerce'], 'rpa': [], 'uipath': [], 'api testing': [], 'wireframing': [],
 });
 const SKILL_ALIAS = new Map(Object.entries(SKILLS).flatMap(([k, al]) => al.map((a) => [a, k])));
-const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const hasTerm = (text, t) => new RegExp(`(?<![a-z0-9+#.])${reEsc(t)}(?![a-z0-9+#])`).test(text);
-
 const TITLES = ['business analyst', 'product owner', 'data analyst', 'data scientist', 'data engineer', 'data architect', 'software engineer',
   'java developer', 'python developer', 'full stack developer', 'devops engineer', 'cloud engineer', 'qa engineer', 'project manager',
   'program manager', 'scrum master', 'solutions architect', 'systems analyst', 'analytics consultant', 'bi developer', 'etl developer',
   'salesforce developer', 'tableau developer', 'power bi developer', 'technical lead'];
-const foundTitles = (jd) => TITLES.filter((t) => hasTerm(jd, t)).slice(0, 4);
 
 consultants.post('/match', searchLimiter, async (req, res) => {
   const others = await canSeeOthers(req);
@@ -158,21 +155,22 @@ consultants.post('/match', searchLimiter, async (req, res) => {
   const base = others ? `(c.tenant_id = $1 OR c.visibility = 'public')` : 'c.tenant_id = $1';
   const b = req.body || {};
 
-  let sk = csv(b.skills, 30, 40);
-  const jd = String(b.jd || '').slice(0, 20000).toLowerCase();
-  if (!sk.length && jd) {
-    // 1) built-in dictionary, 2) plus any skill already on visible, available profiles. No AI, no external calls.
-    const found = new Set(Object.entries(SKILLS).filter(([k, al]) => [k, ...al].some((t) => hasTerm(jd, t))).map(([k]) => k));
-    const { rows } = await q(`SELECT DISTINCT s FROM consultants c, unnest(c.skills) s WHERE ${base} AND c.status = 'available' AND length(s) > 1 LIMIT 5000`, p);
-    rows.forEach((r) => { if (hasTerm(jd, r.s)) found.add(SKILL_ALIAS.get(r.s) || r.s); });
-    const pos = (k) => Math.min(...[k, ...(SKILLS[k] || [])].map((t) => { const i = jd.indexOf(t); return i < 0 ? 1e9 : i; }));
-    sk = [...found].sort((x, y) => pos(x) - pos(y));
-  }
-  sk = [...new Set(sk.map((s) => SKILL_ALIAS.get(s) || s))].slice(0, 30);
-  if (!sk.length) return res.json({ skills_used: [], rows: [] });
+  const raw = String(b.jd || '').slice(0, 20000);
+  // Skills already used on visible, available profiles count too, beyond the built-in dictionary.
+  const known = raw ? (await q(`SELECT DISTINCT s FROM consultants c, unnest(c.skills) s WHERE ${base} AND c.status = 'available' AND length(s) > 1 LIMIT 5000`, p)).rows.map((r) => r.s) : [];
+  const jd = parseJd(raw, SKILLS, known, TITLES);
+  const typed = csv(b.skills, 30, 40);
+  if (typed.length) { jd.must = [...new Set(typed.map((s) => SKILL_ALIAS.get(s) || s))]; jd.nice = []; }
+  jd.must = jd.must.slice(0, 30);
+  jd.nice = jd.nice.slice(0, 30 - jd.must.length);
+  const sk = [...jd.must, ...jd.nice];
+  if (!sk.length) return res.json({ skills_used: [], rows: [], jd });
 
-  const sn = add(sk);
-  let where = `${base} AND c.status = 'available' AND c.skills && ${sn}::text[]`;
+  const terms = sk.flatMap((k) => [k, ...(SKILLS[k] || [])]);
+  const sn = add(terms);
+  const tq = add(terms.map((t) => `"${t.replace(/"/g, '')}"`).join(' or '));
+  // Wide net here (tags OR resume text); scoreCandidate() below does the exact matching.
+  let where = `${base} AND c.status = 'available' AND (c.skills && ${sn}::text[] OR c.search_doc @@ websearch_to_tsquery('simple', ${tq}))`;
   const wa = csv(b.work_auth, 9, 10).map(authOf).filter(Boolean);
   if (wa.length) where += ` AND c.work_auth = ANY(${add(wa)}::text[])`;
   const en = csv(b.engagement, 3, 6).map((x) => x.toUpperCase()).filter((x) => ENGAGE.includes(x));
@@ -193,21 +191,25 @@ consultants.post('/match', searchLimiter, async (req, res) => {
   if (bool(b.relocate)) where += ' AND c.relocate';
   if (bool(b.has_resume)) where += ' AND (c.resume_text IS NOT NULL OR EXISTS (SELECT 1 FROM consultant_resumes r WHERE r.consultant_id = c.id))';
   const mm = num(b.min_match, 0, 100, 'min_match');
-  if (mm !== null && mm > 0) where += ` AND (SELECT count(*) FROM unnest(c.skills) s WHERE s = ANY(${sn}::text[])) * 100 >= ${add(mm)}::numeric * ${sk.length}`;
-  const SORTS = {
-    best: 'matched DESC, c.updated_at DESC',
-    rate_low: 'c.rate_usd_hr ASC NULLS LAST, matched DESC, c.updated_at DESC',
-    exp_high: 'c.experience_yrs DESC NULLS LAST, matched DESC, c.updated_at DESC',
-    available_soon: 'c.available_from ASC NULLS FIRST, matched DESC, c.updated_at DESC',
-  };
-  const orderBy = Object.hasOwn(SORTS, b.sort) ? SORTS[b.sort] : SORTS.best;
 
+  const CAP = 500;
   const { rows } = await q(
-    `SELECT ${PUBLIC_COLS},
-       (SELECT count(*) FROM unnest(c.skills) s WHERE s = ANY(${sn}::text[]))::int AS matched,
-       (SELECT array_agg(s) FROM unnest(c.skills) s WHERE s = ANY(${sn}::text[])) AS matched_skills
-     FROM consultants c WHERE ${where} ORDER BY ${orderBy} LIMIT 25`, p);
-  res.json({ skills_used: sk, titles_found: foundTitles(jd), skill_aliases: Object.fromEntries(sk.map((s) => [s, Object.hasOwn(SKILLS, s) ? SKILLS[s] : []])), rows: rows.map(view) });
+    `SELECT ${PUBLIC_COLS}, left(c.resume_text, 30000) AS resume_text
+     FROM consultants c WHERE ${where}
+     ORDER BY (SELECT count(*) FROM unnest(c.skills) s WHERE s = ANY(${sn}::text[])) DESC, c.updated_at DESC LIMIT ${CAP}`, p);
+  let scored = rows.map(({ resume_text, ...r }) => {
+    const x = scoreCandidate({ ...r, resume_text }, jd, SKILLS);
+    return { ...r, ...x, matched: x.matched_skills.length };
+  }).filter((r) => r.matched && (!mm || r.matched * 100 >= mm * sk.length));
+  const n = (v, empty) => (v == null ? empty : Number(v));
+  const SORTS = {
+    best: (x, y) => y.score - x.score,
+    rate_low: (x, y) => n(x.rate_usd_hr, 1e9) - n(y.rate_usd_hr, 1e9) || y.score - x.score,
+    exp_high: (x, y) => n(y.experience_yrs, -1) - n(x.experience_yrs, -1) || y.score - x.score,
+    available_soon: (x, y) => n(x.available_from && +new Date(x.available_from), 0) - n(y.available_from && +new Date(y.available_from), 0) || y.score - x.score,
+  };
+  scored = scored.sort(Object.hasOwn(SORTS, b.sort) ? SORTS[b.sort] : SORTS.best).slice(0, 25);
+  res.json({ skills_used: sk, jd, titles_found: jd.titles, capped: rows.length === CAP, skill_aliases: Object.fromEntries(sk.map((s) => [s, Object.hasOwn(SKILLS, s) ? SKILLS[s] : []])), rows: scored.map(view) });
 });
 
 // ---------- my profiles ----------

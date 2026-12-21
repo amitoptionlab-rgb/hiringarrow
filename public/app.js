@@ -672,10 +672,17 @@ async function cRunMatch() {
   CS.match = r; cBoolDraw();
   const chip = (s) => `<span class="cx-sk hit" title="${esc(s)}">${esc(s)}</span>`;
   const rows = r.rows.map((x) => `<div class="ccard cx">
-    <div class="cx-head"><button type="button" class="cname" data-c="view" data-id="${x.id}">${esc(x.full_name)}</button><span class="cx-title">${esc(x.title)}</span>${x.mine ? '<span class="badge">yours</span>' : ''}<span class="badge">${x.matched}/${used.length} skills</span></div>
+    <div class="cx-head"><button type="button" class="cname" data-c="view" data-id="${x.id}">${esc(x.full_name)}</button><span class="cx-title">${esc(x.title)}</span>${x.mine ? '<span class="badge">yours</span>' : ''}<span class="badge">${x.score}% fit</span><span class="badge">${x.matched}/${used.length} skills</span></div>
     <div class="cx-skills">${(x.matched_skills || []).map(chip).join('')}</div>
+    ${x.missing_must?.length ? `<p class="small" style="margin:6px 0 0"><b>Missing must-have:</b> ${x.missing_must.map(esc).join(', ')}</p>` : ''}${x.resume_only?.length ? `<p class="muted small" style="margin:4px 0 0">Found only in resume: ${x.resume_only.map(esc).join(', ')}</p>` : ''}${x.flags?.length ? `<p class="small" style="margin:4px 0 0;color:var(--amber)">Check: ${x.flags.map(esc).join(' · ')}</p>` : ''}
     <div class="cx-foot"><span class="muted small">${esc(cWhere(x) || 'Location not set')} · ${esc(x.work_auth || 'Auth not set')} · ${x.rate_usd_hr != null ? '$' + esc(x.rate_usd_hr) + '/hr' : 'Rate not set'} · Available: ${x.available_from ? esc(cDate(x.available_from)) : 'Now'}</span><div class="r"><button type="button" class="ghost small" data-c="view" data-id="${x.id}">View</button></div></div></div>`).join('');
-  $('#cm-results').innerHTML = `${used.length ? `<p class="muted small">Skills found: ${used.map(esc).join(', ')}</p>` : ''}${r.rows.length ? `<div class="panel"><div class="cs-list">${rows}</div></div>` : `<div class="panel"><p>${used.length ? 'No available consultants match these skills and filters.' : 'No known skills found in this JD. Type them in the Skills field.'}</p></div>`}`;
+  $('#cm-results').innerHTML = `${used.length ? cJdSummary(r) : ''}${r.rows.length ? `<div class="panel"><div class="cs-list">${rows}</div></div>` : `<div class="panel"><p>${used.length ? 'No available consultants match these skills and filters.' : 'No known skills found in this JD. Type them in the Skills field.'}</p></div>`}`;
+}
+
+function cJdSummary(r) {
+  const j = r.jd || {};
+  const line = (label, v) => (v && v.length ? `<div><b>${label}:</b> ${esc(Array.isArray(v) ? v.join(', ') : v)}</div>` : '');
+  return `<div class="panel small">${line('Must-have', j.must)}${line('Good to have', j.nice)}${line('Experience', j.min_exp ? j.min_exp + '+ years' : '')}${line('Work authorization', j.work_auth)}${line('Not accepted', [...(j.work_auth_excluded || []), ...(j.engagement_excluded || [])])}${line('Engagement', j.engagement)}${line('Work mode', j.mode)}${r.capped ? '<div class="muted">Many profiles matched. Add filters to narrow down.</div>' : ''}</div>`;
 }
 
 function cBq(t) { return /[^a-z0-9]/i.test(t) ? '"' + t + '"' : t; }
