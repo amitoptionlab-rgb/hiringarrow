@@ -1,4 +1,6 @@
 // JD parsing + candidate scoring. Pure functions, no database, no AI, no external calls.
+import { findLocation, locate, miles, stateCode } from './geo.js';
+import { jobBlocks, usage } from './experience.js';
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 // "java" must not match "javascript"; a full stop after a word ("knows aws.") still counts.
 export const hasTerm = (text, t) => new RegExp(`(?<![a-z0-9+#.])${reEsc(t)}(?![a-z0-9+#]|\\.[a-z0-9])`).test(text);
@@ -49,7 +51,18 @@ export function parseJd(raw, dict, extraSkills = [], titleList = []) {
   }
   const titleLine = /(?:job title|title|role|position)\s*[:\-–]\s*([^\n|,(]{3,60})/.exec(jd)?.[1]?.trim();
   const titles = [...new Set([...(titleLine ? [titleLine] : []), ...titleList.filter((t) => hasTerm(jd, t))])].slice(0, 4);
+  // "3+ years of AWS" or "AWS: 3 years" means that skill needs its own experience.
+  const skill_years = {};
+  for (const k of [...must, ...nice]) {
+    for (const t of terms.get(k) || [k]) {
+      const s = reEsc(t);
+      const hit = new RegExp(`(\\d{1,2})\\s*\\+?\\s*(?:years?|yrs?)(?: of)?(?: (?:hands[- ]on|strong|working|experience|exp))*(?: (?:in|with|on|of))? ${s}(?![a-z0-9+#])`).exec(jd)
+        || new RegExp(`(?<![a-z0-9+#.])${s}\\s*[:(\\-–]\\s*(\\d{1,2})\\s*\\+?\\s*(?:years?|yrs?)`).exec(jd);
+      if (hit) { skill_years[k] = +hit[1]; break; }
+    }
+  }
   return {
+    skill_years, location: findLocation(raw),
     must, nice, titles, min_exp: years.length ? Math.max(...years) : null,
     work_auth: [...new Set(auth)], work_auth_excluded: [...new Set(authNo)],
     engagement: [...new Set(engagement)], engagement_excluded: [...new Set(engagementNo)],
@@ -60,11 +73,26 @@ export function parseJd(raw, dict, extraSkills = [], titleList = []) {
 const words = (s) => String(s || '').toLowerCase().split(/[^a-z0-9+#]+/).filter((w) => w.length > 1 && !['senior', 'sr', 'jr', 'junior', 'lead'].includes(w));
 
 // Score 0-100. Weights: must 60, nice 15, experience 15, title 10. Parts the JD does not mention are left out.
-export function scoreCandidate(c, jd, dict) {
+export function scoreCandidate(c, jd, dict, now = new Date()) {
   const tags = new Set((c.skills || []).map((s) => s.toLowerCase()));
   const resume = String(c.resume_text || '').toLowerCase();
   const where = (k) => { const t = [k, ...(dict[k] || [])]; return t.some((x) => tags.has(x)) ? 1 : t.some((x) => hasTerm(resume, x)) ? 0.8 : 0; };
-  const hits = (list) => list.map((s) => [s, where(s)]);
+  const blocks = jobBlocks(c.resume_text, now);
+  const thisMonth = now.getFullYear() * 12 + now.getMonth();
+  const evidence = {}, shortSkills = [], oldSkills = [];
+  // Dated jobs lower a skill that is old or too short. A resume without dates is not penalised.
+  const value = (k) => {
+    const base = where(k);
+    const u = base && usage(blocks, (text) => [k, ...(dict[k] || [])].some((t) => hasTerm(text, t)));
+    if (!u) return base;
+    evidence[k] = { years: u.years, last: u.last };
+    const idle = (thisMonth - u.monthsAgoEnd) / 12;
+    if (idle > 2) oldSkills.push(`${k} (last used ${u.last})`);
+    const need = jd.skill_years?.[k];
+    if (need && u.years < need) shortSkills.push(`${k}: ${u.years} yrs found, JD asks ${need}+`);
+    return base * (idle <= 2 ? 1 : idle <= 5 ? 0.8 : 0.6) * (need ? 0.5 + 0.5 * Math.min(1, u.years / need) : 1);
+  };
+  const hits = (list) => list.map((s) => [s, value(s)]);
   const m = hits(jd.must), n = hits(jd.nice), parts = [];
   const cover = (h) => h.reduce((a, [, v]) => a + v, 0) / h.length;
   if (m.length) parts.push([60, cover(m)]);
@@ -74,6 +102,20 @@ export function scoreCandidate(c, jd, dict) {
   const title = words(c.title);
   if (jd.titles.length) parts.push([10, Math.max(...jd.titles.map((t) => { const w = words(t); return w.length ? w.filter((x) => title.includes(x)).length / w.length : 0; }))]);
   const flags = [];
+  let distance = null;
+  if (jd.location && jd.mode !== 'remote') {
+    const home = locate(c.city, c.state);
+    distance = miles(home, jd.location);
+    const sameState = stateCode(c.state) === jd.location.state;
+    const near = distance !== null && distance <= 50;
+    const fit = near ? 1 : distance !== null && distance <= 100 ? 0.7 : c.relocate ? 0.6 : sameState ? 0.4 : !c.state ? 0.3 : 0;
+    parts.push([15, fit]);
+    const place = `${jd.location.city}, ${jd.location.state}`;
+    if (!home) flags.push(`Location not confirmed (JD: ${place})`);
+    else if (!near) flags.push(`${distance} miles from ${place}${c.relocate ? ', open to relocate' : ''}`);
+  }
+  flags.push(...shortSkills);
+  if (oldSkills.length) flags.push(`Not used recently: ${oldSkills.join(', ')}`);
   if (jd.min_exp && (exp == null || exp < jd.min_exp)) flags.push(exp == null ? `Experience not set (JD asks ${jd.min_exp}+)` : `${exp} yrs, JD asks ${jd.min_exp}+`);
   if (c.work_auth && (jd.work_auth_excluded.includes(c.work_auth) || (jd.work_auth.length && !jd.work_auth.includes(c.work_auth)))) flags.push(`JD work authorization does not include ${c.work_auth}`);
   else if (!c.work_auth && (jd.work_auth.length || jd.work_auth_excluded.length)) flags.push('Work authorization not set, confirm');
@@ -85,7 +127,8 @@ export function scoreCandidate(c, jd, dict) {
   return {
     score: total ? Math.round(parts.reduce((a, [w, v]) => a + w * v, 0) / total * 100) : 0,
     matched_skills: all.filter(([, v]) => v).map(([s]) => s),
-    resume_only: all.filter(([, v]) => v === 0.8).map(([s]) => s),
+    resume_only: all.filter(([s, v]) => v && where(s) === 0.8).map(([s]) => s),
+    evidence, distance_miles: distance,
     missing_must: m.filter(([, v]) => !v).map(([s]) => s),
     flags,
   };

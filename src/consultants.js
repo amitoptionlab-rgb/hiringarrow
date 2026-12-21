@@ -224,7 +224,7 @@ consultants.post('/source', sourceLimiter, async (req, res) => {
   if (await canSeeOthers(req)) {
     const run = async (name, fn) => { try { out[name] = await fn(); } catch (e) { out.notes.push(`${name}: ${e.message}`); } };
     await Promise.all([
-      config.braveKey && run('linkedin', () => searchLinkedin(s.queries.linkedin, s.skills, config.braveKey)),
+      config.braveKey && run('linkedin', () => searchLinkedin(s.queries.linkedin, s.skills, config.braveKey, fetch, String(req.body?.location || '').split(',')[0].trim())),
       s.queries.github && run('github', () => searchGithub(s.queries.github, config.githubToken)),
     ]);
     if (!config.braveKey) out.notes.push('LinkedIn results inside the app are off (BRAVE_API_KEY not set). Use the X-ray link.');

@@ -670,19 +670,19 @@ async function cRunMatch() {
   const r = await api('/consultants/match', { method: 'POST', body });
   const used = r.skills_used || [];
   CS.match = r; cBoolDraw();
-  const chip = (s) => `<span class="cx-sk hit" title="${esc(s)}">${esc(s)}</span>`;
+  const chip = (s, e) => `<span class="cx-sk hit" title="${esc(s)}">${esc(s)}${e ? esc(` · ${e.years}y · ${e.last}`) : ''}</span>`;
   const rows = r.rows.map((x) => `<div class="ccard cx">
     <div class="cx-head"><button type="button" class="cname" data-c="view" data-id="${x.id}">${esc(x.full_name)}</button><span class="cx-title">${esc(x.title)}</span>${x.mine ? '<span class="badge">yours</span>' : ''}<span class="badge">${x.score}% fit</span><span class="badge">${x.matched}/${used.length} skills</span></div>
-    <div class="cx-skills">${(x.matched_skills || []).map(chip).join('')}</div>
+    <div class="cx-skills">${(x.matched_skills || []).map((s) => chip(s, x.evidence?.[s])).join('')}</div>
     ${x.missing_must?.length ? `<p class="small" style="margin:6px 0 0"><b>Missing must-have:</b> ${x.missing_must.map(esc).join(', ')}</p>` : ''}${x.resume_only?.length ? `<p class="muted small" style="margin:4px 0 0">Found only in resume: ${x.resume_only.map(esc).join(', ')}</p>` : ''}${x.flags?.length ? `<p class="small" style="margin:4px 0 0;color:var(--amber)">Check: ${x.flags.map(esc).join(' · ')}</p>` : ''}
-    <div class="cx-foot"><span class="muted small">${esc(cWhere(x) || 'Location not set')} · ${esc(x.work_auth || 'Auth not set')} · ${x.rate_usd_hr != null ? '$' + esc(x.rate_usd_hr) + '/hr' : 'Rate not set'} · Available: ${x.available_from ? esc(cDate(x.available_from)) : 'Now'}</span><div class="r"><button type="button" class="ghost small" data-c="view" data-id="${x.id}">View</button></div></div></div>`).join('');
+    <div class="cx-foot"><span class="muted small">${esc(cWhere(x) || 'Location not set')}${x.distance_miles != null ? ` (${x.distance_miles} mi)` : ''} · ${esc(x.work_auth || 'Auth not set')} · ${x.rate_usd_hr != null ? '$' + esc(x.rate_usd_hr) + '/hr' : 'Rate not set'} · Available: ${x.available_from ? esc(cDate(x.available_from)) : 'Now'}</span><div class="r"><button type="button" class="ghost small" data-c="view" data-id="${x.id}">View</button></div></div></div>`).join('');
   $('#cm-results').innerHTML = `${used.length ? cJdSummary(r) : ''}${r.rows.length ? `<div class="panel"><div class="cs-list">${rows}</div></div>` : `<div class="panel"><p>${used.length ? 'No available consultants match these skills and filters.' : 'No known skills found in this JD. Type them in the Skills field.'}</p></div>`}`;
 }
 
 function cJdSummary(r) {
   const j = r.jd || {};
   const line = (label, v) => (v && v.length ? `<div><b>${label}:</b> ${esc(Array.isArray(v) ? v.join(', ') : v)}</div>` : '');
-  return `<div class="panel small">${line('Must-have', j.must)}${line('Good to have', j.nice)}${line('Experience', j.min_exp ? j.min_exp + '+ years' : '')}${line('Work authorization', j.work_auth)}${line('Not accepted', [...(j.work_auth_excluded || []), ...(j.engagement_excluded || [])])}${line('Engagement', j.engagement)}${line('Work mode', j.mode)}${r.capped ? '<div class="muted">Many profiles matched. Add filters to narrow down.</div>' : ''}</div>`;
+  return `<div class="panel small">${line('Must-have', j.must)}${line('Good to have', j.nice)}${line('Experience', j.min_exp ? j.min_exp + '+ years' : '')}${line('Work authorization', j.work_auth)}${line('Not accepted', [...(j.work_auth_excluded || []), ...(j.engagement_excluded || [])])}${line('Engagement', j.engagement)}${line('Work mode', j.mode)}${line('Location', j.location ? `${j.location.city}, ${j.location.state}` : '')}${r.capped ? '<div class="muted">Many profiles matched. Add filters to narrow down.</div>' : ''}</div>`;
 }
 
 function cBq(t) { return /[^a-z0-9]/i.test(t) ? '"' + t + '"' : t; }
@@ -713,7 +713,7 @@ function cBoolBuild() {
   if (titles.length) parts.push('(' + titles.map(cBq).join(' OR ') + ')');
   must.forEach((s) => parts.push(grp(s)));
   if (rest.length) parts.push('(' + rest.map(grp).join(' OR ') + ')');
-  const loc = ($('#cm-city')?.value || '').trim() || st; if (loc) parts.push(cBq(loc));
+  const loc = ($('#cm-city')?.value || '').trim() || st || (r.jd?.mode !== 'remote' && r.jd?.location?.city) || ''; if (loc) parts.push(cBq(loc));
   const full = parts.join(' AND ');
   $('#cb-full').value = full;
   $('#cb-short').value = must.map(cBq).join(' AND ');
@@ -724,10 +724,11 @@ async function cRunSource() {
   const skills = [...document.querySelectorAll('.bmust:checked')].map((b) => b.dataset.s);
   if (!skills.length) throw new Error('Tick at least one skill.');
   const titles = ($('#cb-titles')?.value || '').split(/[,;|]/).map((x) => x.trim()).filter(Boolean);
-  const location = ($('#cm-city')?.value || '').trim() || ($('#cm-state')?.value || '').trim();
+  const jdPlace = CS.match?.jd?.mode !== 'remote' ? CS.match?.jd?.location : null;
+  const location = ($('#cm-city')?.value || '').trim() || ($('#cm-state')?.value || '').trim() || jdPlace?.city || '';
   const r = await api('/consultants/source', { method: 'POST', body: { skills, titles, location } });
   const a = (url, text) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
-  const block = (name, rows) => (rows === null ? '' : `<p style="margin:10px 0 4px"><b>${name}</b> (${rows.length})</p>${rows.map((x) => `<div class="small" style="margin:0 0 8px">${a(x.url, x.title)}${x.matched ? ` <span class="badge">${x.matched.length}/${Math.min(skills.length, 4)} skills seen</span>` : ''}${x.snippet ? `<div class="muted">${esc(x.snippet)}</div>` : ''}</div>`).join('') || '<div class="muted small">No profiles found. Untick a skill or clear the location.</div>'}`);
+  const block = (name, rows) => (rows === null ? '' : `<p style="margin:10px 0 4px"><b>${name}</b> (${rows.length})</p>${rows.map((x) => `<div class="small" style="margin:0 0 8px">${a(x.url, x.title)}${x.matched ? ` <span class="badge">${x.matched.length}/${Math.min(skills.length, 4)} skills seen</span>` : ''}${x.place ? ' <span class="badge">location seen</span>' : ''}${x.snippet ? `<div class="muted">${esc(x.snippet)}</div>` : ''}</div>`).join('') || '<div class="muted small">No profiles found. Untick a skill or clear the location.</div>'}`);
   $('#cm-source').innerHTML = `<div class="actions" style="margin:6px 0">${r.links.map((l) => a(l.url, l.label)).join(' · ')}</div>${block('LinkedIn', r.linkedin)}${block('GitHub', r.github)}${r.notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('')}<p class="muted small">These are leads, not verified matches. Do not send bulk email to addresses taken from GitHub or other profiles.</p>`;
 }
 

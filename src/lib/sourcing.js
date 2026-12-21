@@ -33,12 +33,13 @@ async function getJson(fetchFn, url, headers) {
   return r.json();
 }
 
-export async function searchLinkedin(query, skills, key, fetchFn = fetch) {
+export async function searchLinkedin(query, skills, key, fetchFn = fetch, city = '') {
   const d = await getJson(fetchFn, 'https://api.search.brave.com/res/v1/web/search?count=20&q=' + encodeURIComponent(query), { Accept: 'application/json', 'X-Subscription-Token': key });
   return (d.web?.results || [])
     .filter((x) => /^https:\/\/([a-z]{2,3}\.)?linkedin\.com\/in\//i.test(x.url || ''))
-    .map((x) => ({ url: x.url, title: strip(x.title), snippet: strip(x.description), matched: matched(`${strip(x.title)} ${strip(x.description)}`, skills) }))
-    .sort((a, b) => b.matched.length - a.matched.length);
+    .map((x) => ({ url: x.url, title: strip(x.title), snippet: strip(x.description), matched: matched(`${strip(x.title)} ${strip(x.description)}`, skills),
+      place: !!city && hasTerm(`${strip(x.title)} ${strip(x.description)}`.toLowerCase(), city.toLowerCase()) }))
+    .sort((a, b) => b.matched.length - a.matched.length || b.place - a.place);
 }
 
 export async function searchGithub(query, token, fetchFn = fetch) {
