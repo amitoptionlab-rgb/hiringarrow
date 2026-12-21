@@ -1,6 +1,7 @@
 // Find public profiles outside our database. Search links are free and open in the user's own browser.
 // Live results use only official APIs (GitHub user search, Brave web search). No page scraping, no email harvesting.
 import { hasTerm } from './jd.js';
+import { linkedinPlaces } from './geo.js';
 
 const GH_LANG = { java: 'java', javascript: 'javascript', typescript: 'typescript', python: 'python', 'c#': 'c#', 'c++': 'c++', golang: 'go',
   php: 'php', ruby: 'ruby', scala: 'scala', kotlin: 'kotlin', swift: 'swift', rust: 'rust' };
@@ -12,9 +13,12 @@ export function buildSourcing({ titles, skills, location } = {}) {
   const t = list(titles, 2), s = list(skills, 4), loc = clean(location, 60);
   const base = [t.length > 1 ? `(${t.map(quote).join(' OR ')})` : t.map(quote).join(''), ...s.map(quote), loc && quote(loc)].filter(Boolean).join(' ');
   const google = (q) => 'https://www.google.com/search?q=' + encodeURIComponent(q);
-  const linkedin = `site:linkedin.com/in ${base}`;
+  // www.linkedin.com/in holds US profiles; other countries are on in., uk., ca. and so on.
+  const role = base.slice(0, loc ? base.length - quote(loc).length : base.length).trim();
+  const places = linkedinPlaces(loc).map((p) => `"${p}"`);
+  const linkedin = `site:www.linkedin.com/in ${role} ${places.length > 1 ? `(${places.join(' OR ')})` : places[0]}`;
   const lang = s.map((x) => GH_LANG[x.toLowerCase()]).find(Boolean);
-  const github = lang ? `type:user language:${quote(lang)}${loc ? ` location:${quote(loc)}` : ''}` : '';
+  const github = lang ? `type:user language:${quote(lang)}${loc ? ` location:${quote(loc.split(',')[0].trim())}` : ''}` : '';
   const links = [
     { label: 'LinkedIn (Google X-ray)', url: google(`${linkedin} -intitle:jobs`) },
     ...(github ? [{ label: 'GitHub users', url: 'https://github.com/search?type=users&q=' + encodeURIComponent(github) }] : []),
@@ -34,9 +38,9 @@ async function getJson(fetchFn, url, headers) {
 }
 
 export async function searchLinkedin(query, skills, key, fetchFn = fetch, city = '') {
-  const d = await getJson(fetchFn, 'https://api.search.brave.com/res/v1/web/search?count=20&q=' + encodeURIComponent(query), { Accept: 'application/json', 'X-Subscription-Token': key });
+  const d = await getJson(fetchFn, 'https://api.search.brave.com/res/v1/web/search?count=20&country=us&q=' + encodeURIComponent(query), { Accept: 'application/json', 'X-Subscription-Token': key });
   return (d.web?.results || [])
-    .filter((x) => /^https:\/\/([a-z]{2,3}\.)?linkedin\.com\/in\//i.test(x.url || ''))
+    .filter((x) => /^https:\/\/(www\.)?linkedin\.com\/in\//i.test(x.url || ''))
     .map((x) => ({ url: x.url, title: strip(x.title), snippet: strip(x.description), matched: matched(`${strip(x.title)} ${strip(x.description)}`, skills),
       place: !!city && hasTerm(`${strip(x.title)} ${strip(x.description)}`.toLowerCase(), city.toLowerCase()) }))
     .sort((a, b) => b.matched.length - a.matched.length || b.place - a.place);

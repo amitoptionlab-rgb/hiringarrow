@@ -685,6 +685,13 @@ function cJdSummary(r) {
   return `<div class="panel small">${line('Must-have', j.must)}${line('Good to have', j.nice)}${line('Experience', j.min_exp ? j.min_exp + '+ years' : '')}${line('Work authorization', j.work_auth)}${line('Not accepted', [...(j.work_auth_excluded || []), ...(j.engagement_excluded || [])])}${line('Engagement', j.engagement)}${line('Work mode', j.mode)}${line('Location', j.location ? `${j.location.city}, ${j.location.state}` : '')}${r.capped ? '<div class="muted">Many profiles matched. Add filters to narrow down.</div>' : ''}</div>`;
 }
 
+// City/State typed in the filters win over the location read from the JD. Remote JDs have none.
+function cJdPlace() {
+  const typed = [$('#cm-city')?.value, $('#cm-state')?.value].map((x) => (x || '').trim()).filter(Boolean).join(', ');
+  const j = CS.match?.jd;
+  return typed || (j?.mode !== 'remote' && j?.location ? `${j.location.city}, ${j.location.state}` : '');
+}
+
 function cBq(t) { return /[^a-z0-9]/i.test(t) ? '"' + t + '"' : t; }
 
 function cBoolDraw() {
@@ -695,6 +702,7 @@ function cBoolDraw() {
   box.innerHTML = `<div class="panel"><b>Boolean string</b> <span class="muted small">Tick the must-have skills (AND). The rest go into one OR group.</span>
     <div class="actions" style="margin:8px 0;align-items:center">${used.map((s, i) => `<label style="display:inline-flex;gap:6px;align-items:center;margin:0;white-space:nowrap"><input type="checkbox" class="bmust" data-c="bool" data-s="${esc(s)}"${i < 3 ? ' checked' : ''}> ${esc(s)}</label>`).join('')}</div>
     <label>Job titles (optional, comma separated)<input id="cb-titles" value="${esc((CS.match?.titles_found || []).join(', '))}" placeholder="data analyst, analytics consultant"></label>
+    <label>Search location (City, ST)<input id="cb-loc" value="${esc(cJdPlace())}" placeholder="Dallas, TX. Empty = anywhere in the US"></label>
     <div class="actions" style="margin:8px 0"><button type="button" class="ghost small" data-c="bool">Rebuild</button></div>
     ${[['short', 'Short (free LinkedIn search: must-have skills only)'], ['full', 'Full (Recruiter / Sales Navigator)'], ['xray', 'Google X-ray']].map(area).join('')}
     <div class="actions" style="margin:8px 0"><button type="button" data-c="source">Find profiles outside (ticked skills)</button></div><div id="cm-source"></div></div>`;
@@ -708,28 +716,26 @@ function cBoolBuild() {
   const must = [...document.querySelectorAll('.bmust:checked')].map((b) => b.dataset.s);
   const rest = (r.skills_used || []).filter((s) => !must.includes(s));
   const titles = ($('#cb-titles')?.value || '').split(/[,;|]/).map((x) => x.trim()).filter(Boolean);
-  const st = ($('#cm-state')?.value || '').trim();
   const parts = [];
   if (titles.length) parts.push('(' + titles.map(cBq).join(' OR ') + ')');
   must.forEach((s) => parts.push(grp(s)));
   if (rest.length) parts.push('(' + rest.map(grp).join(' OR ') + ')');
-  const loc = ($('#cm-city')?.value || '').trim() || st || (r.jd?.mode !== 'remote' && r.jd?.location?.city) || ''; if (loc) parts.push(cBq(loc));
+  const loc = ($('#cb-loc')?.value || '').split(',')[0].trim(); if (loc) parts.push(cBq(loc));
   const full = parts.join(' AND ');
   $('#cb-full').value = full;
   $('#cb-short').value = must.map(cBq).join(' AND ');
-  $('#cb-xray').value = full ? 'site:linkedin.com/in ' + full + ' -recruiter -staffing' : '';
+  $('#cb-xray').value = full ? 'site:www.linkedin.com/in ' + full + ' -recruiter -staffing' : '';
 }
 
 async function cRunSource() {
   const skills = [...document.querySelectorAll('.bmust:checked')].map((b) => b.dataset.s);
   if (!skills.length) throw new Error('Tick at least one skill.');
   const titles = ($('#cb-titles')?.value || '').split(/[,;|]/).map((x) => x.trim()).filter(Boolean);
-  const jdPlace = CS.match?.jd?.mode !== 'remote' ? CS.match?.jd?.location : null;
-  const location = ($('#cm-city')?.value || '').trim() || ($('#cm-state')?.value || '').trim() || jdPlace?.city || '';
+  const location = ($('#cb-loc')?.value || '').trim();
   const r = await api('/consultants/source', { method: 'POST', body: { skills, titles, location } });
   const a = (url, text) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
   const block = (name, rows) => (rows === null ? '' : `<p style="margin:10px 0 4px"><b>${name}</b> (${rows.length})</p>${rows.map((x) => `<div class="small" style="margin:0 0 8px">${a(x.url, x.title)}${x.matched ? ` <span class="badge">${x.matched.length}/${Math.min(skills.length, 4)} skills seen</span>` : ''}${x.place ? ' <span class="badge">location seen</span>' : ''}${x.snippet ? `<div class="muted">${esc(x.snippet)}</div>` : ''}</div>`).join('') || '<div class="muted small">No profiles found. Untick a skill or clear the location.</div>'}`);
-  $('#cm-source').innerHTML = `<div class="actions" style="margin:6px 0">${r.links.map((l) => a(l.url, l.label)).join(' · ')}</div>${block('LinkedIn', r.linkedin)}${block('GitHub', r.github)}${r.notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('')}<p class="muted small">These are leads, not verified matches. Do not send bulk email to addresses taken from GitHub or other profiles.</p>`;
+  $('#cm-source').innerHTML = `<p class="small">Searching in: <b>${esc(location || 'anywhere in the US')}</b></p><div class="actions" style="margin:6px 0">${r.links.map((l) => a(l.url, l.label)).join(' · ')}</div>${block('LinkedIn', r.linkedin)}${block('GitHub', r.github)}${r.notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('')}<p class="muted small">These are leads, not verified matches. Do not send bulk email to addresses taken from GitHub or other profiles.</p>`;
 }
 
 async function cBoolCopy(k) {
