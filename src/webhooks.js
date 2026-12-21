@@ -14,6 +14,8 @@ webhooks.post('/ses', express.text({ type: '*/*', limit: '1mb' }), async (req, r
   try {
     let body;
     try { body = JSON.parse(req.body); } catch { return res.status(400).end(); }
+    // In production an unset topic is refused: a valid SNS signature only proves "some AWS account sent this".
+    if (config.prod && !config.snsTopicArn) { console.error('[ses] refused: set SNS_TOPIC_ARN'); return res.status(403).end(); }
     try { if (config.snsVerify) await validate(body); } catch { return res.status(403).end(); }
     if (config.snsTopicArn && body.TopicArn !== config.snsTopicArn) return res.status(403).end();
 

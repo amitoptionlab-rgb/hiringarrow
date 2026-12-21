@@ -1,7 +1,7 @@
 import { Worker } from 'bullmq';
 import { config } from './config.js';
 import { q } from './db.js';
-import { connection } from './queue.js';
+import { connection, requeueMissed } from './queue.js';
 import { renderMessage } from './lib/render.js';
 import { sendMail } from './lib/mailer.js';
 import { signId } from './lib/tokens.js';
@@ -179,6 +179,16 @@ async function schedulerTick() {
 }
 setInterval(schedulerTick, 15_000);
 schedulerTick();
+
+// Recover messages that were saved but never reached the queue.
+let sweeping = false;
+setInterval(async () => {
+  if (sweeping) return;
+  sweeping = true;
+  try { const n = await requeueMissed(); if (n) console.warn(`[sweep] queued ${n} missed message(s)`); }
+  catch (e) { console.error('[sweep]', e.message); }
+  finally { sweeping = false; }
+}, 60_000);
 
 // Journeys: move people along their steps.
 let ticking = false;
