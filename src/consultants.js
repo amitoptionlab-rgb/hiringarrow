@@ -5,6 +5,7 @@ import multer from 'multer';
 import { parseJd, scoreCandidate, hasTerm } from './lib/jd.js';
 import { buildSourcing, searchLinkedin, searchGithub } from './lib/sourcing.js';
 import { config } from './config.js';
+import { parseResume } from './lib/resume-parse.js';
 
 // Consultant profiles: add/edit your own, search public ones across tenants.
 // Mounted by api.js AFTER its auth middleware, so req.user = { uid, tid, role } is always set.
@@ -319,6 +320,40 @@ consultants.post('/:id/resume', resumeLimiter, takeResume, async (req, res) => {
     if (text) await c.query('UPDATE consultants SET resume_text = $3 WHERE id = $1 AND tenant_id = $2', [id, tid(req), text]);
   });
   res.status(201).json({ ok: true, text_extracted: !!text, size_bytes: buf.length });
+});
+
+// ---------- bulk upload: one file per request, the profile is filled from the resume ----------
+const bulkLimiter = limiter(300, 60 * 60 * 1000, 'Upload limit reached (300 per hour). Try again later.');
+consultants.post('/bulk', bulkLimiter, takeResume, async (req, res) => {
+  if (!req.file) bad('Attach a PDF or DOCX in the "file" field.');
+  if (req.body?.consent !== 'true') bad('Confirm that you are allowed to store these resumes.');
+  const buf = req.file.buffer;
+  const kind = sniff(buf) || bad('Only PDF or DOCX files are accepted.');
+  let text;
+  try { text = String((await extractText(kind, buf)) || '').replace(/\u0000/g, '').replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 100000); }
+  catch { bad('Could not read this file.'); }
+  if (!text) bad('No text found. It looks like a scanned resume; add it by hand.');
+  const filename = safeName(req.file.originalname, kind);
+  const p = parseResume(text, filename, SKILLS, TITLES);
+  // Bulk profiles start private: the person uploading decides later what other companies may see.
+  const o = clean({ ...p, resume_text: text, visibility: 'private' }, true);
+  const out = await tx(async (c) => {
+    // One upload at a time per account, so two copies of a resume cannot both get in.
+    await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`bulk:${tid(req)}`]);
+    const { rows: [dup] } = await c.query(
+      'SELECT id, full_name FROM consultants WHERE tenant_id = $1 AND (contact_email = $2 OR resume_text = $3) LIMIT 1', [tid(req), p.contact_email, text]);
+    if (dup) return { duplicate: true, id: dup.id, full_name: dup.full_name };
+    const { rows: [n] } = await c.query('SELECT count(*)::int AS n FROM consultants WHERE tenant_id = $1', [tid(req)]);
+    if (n.n >= MAX_PER_TENANT) throw new HttpError(403, `Profile limit reached (${MAX_PER_TENANT}).`);
+    const cols = Object.keys(o);
+    const { rows: [r] } = await c.query(
+      `INSERT INTO consultants (tenant_id, created_by, ${cols.join(', ')}) VALUES ($1, $2, ${cols.map((_, i) => `$${i + 3}`).join(', ')}) RETURNING id`,
+      [tid(req), req.user.uid, ...cols.map((k) => o[k])]);
+    await c.query('INSERT INTO consultant_resumes (consultant_id, filename, mime, size_bytes, data) VALUES ($1, $2, $3, $4, $5)', [r.id, filename, MIME[kind], buf.length, buf]);
+    const missing = [['title', p.title !== 'Title not found'], ['skills', p.skills.length], ['experience', p.experience_yrs != null], ['location', p.city], ['work authorization', p.work_auth]].filter(([, ok]) => !ok).map(([k]) => k);
+    return { id: r.id, full_name: p.full_name, title: p.title, skills: p.skills, missing };
+  });
+  res.status(out.duplicate ? 200 : 201).json(out);
 });
 
 consultants.get('/:id/resume', viewLimiter, async (req, res) => {
