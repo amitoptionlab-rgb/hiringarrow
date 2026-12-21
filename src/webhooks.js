@@ -9,6 +9,19 @@ export const webhooks = express.Router();
 const validator = new MessageValidator();
 const validate = (m) => new Promise((resolve, reject) => validator.validate(m, (e, v) => (e ? reject(e) : resolve(v))));
 
+// Soft bounce: count once per message (SNS can repeat). 3 in a row drops the contact from campaign audiences.
+const softBounce = (messageId, meta) => q(
+  `WITH ins AS (
+     INSERT INTO events (tenant_id, message_id, type, meta)
+     SELECT tenant_id, id, 'bounce', $2 FROM messages
+      WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM events e WHERE e.message_id = messages.id AND e.type = 'bounce')
+     RETURNING message_id)
+   UPDATE contacts SET soft_bounce_count = soft_bounce_count + 1
+    WHERE id IN (SELECT m.contact_id FROM messages m JOIN ins ON ins.message_id = m.id)`, [messageId, meta]);
+const resetSoftBounce = (messageId) => q(
+  `UPDATE contacts SET soft_bounce_count = 0
+    WHERE soft_bounce_count > 0 AND id = (SELECT contact_id FROM messages WHERE id = $1)`, [messageId]);
+
 // Amazon SES -> SNS -> here. Set the SNS topic to deliver to POST /webhooks/ses
 webhooks.post('/ses', express.text({ type: '*/*', limit: '1mb' }), async (req, res) => {
   try {
@@ -45,12 +58,13 @@ webhooks.post('/ses', express.text({ type: '*/*', limit: '1mb' }), async (req, r
       if (n.bounce?.bounceType === 'Permanent') {
         await suppress(m.tenant_id, m.email, 'hard_bounce', 'bounced');
         await once('bounced', 'bounce', meta);
-      } else await ev('bounce', meta);
+      } else await softBounce(m.id, meta);
     } else if (type === 'Complaint') {
       await suppress(m.tenant_id, m.email, 'complaint', 'complained');
       await once('complained', 'complaint', { feedback: n.complaint?.complaintFeedbackType });
     } else if (type === 'Delivery') {
       await once('delivered', 'delivered', null, "status = 'sent'");
+      await resetSoftBounce(m.id);
     }
     res.end();
   } catch (e) {
