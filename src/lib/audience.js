@@ -6,7 +6,7 @@ import { segmentSql } from './segment.js';
 export async function audience({ tenantId, listId = null, segment = null, campaignId = null, limit = null, sample = 0, countOnly = false, onlyVerification = null, run = defaultQ }) {
   const q = run;
   const p = [tenantId];
-  let where = `c.tenant_id = $1 AND c.status = 'subscribed' AND COALESCE(c.verification, 'valid') NOT IN ('invalid', 'disposable')
+  let where = `c.tenant_id = $1 AND c.status = 'subscribed' AND COALESCE(c.verification, 'valid') NOT IN ('invalid', 'disposable') AND c.soft_bounce_count < 3
     AND NOT EXISTS (SELECT 1 FROM suppressions s WHERE s.tenant_id = c.tenant_id AND s.email = c.email)
     AND NOT EXISTS (SELECT 1 FROM global_suppressions g WHERE g.email = c.email)`;
   if (listId) { p.push(listId); where += ` AND EXISTS (SELECT 1 FROM list_members lm WHERE lm.list_id = $${p.length} AND lm.contact_id = c.id)`; }
