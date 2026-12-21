@@ -631,9 +631,52 @@ async function consultantsPage() {
   const m = await api('/consultants/mine');
   CS.mine = m.rows;
   const tabBtn = (k, l) => `<button type="button" class="${CS.tab === k ? '' : 'ghost'}" data-c="tab" data-t="${k}">${l}</button>`;
-  await shell('consultants', `<div class="head"><div><h1>Consultants</h1><p class="muted">Add your bench, upload resumes and search profiles. Contact details are never shown to other companies.</p></div><button type="button" data-c="new">Add consultant</button></div>
+  await shell('consultants', `<div class="head"><div><h1>Consultants</h1><p class="muted">Add your bench, upload resumes and search profiles. Contact details are never shown to other companies.</p></div><div class="actions"><button type="button" class="ghost" data-c="bulk">Upload resumes</button><button type="button" data-c="new">Add consultant</button></div></div>
   <div class="actions" style="margin-bottom:12px">${tabBtn('search', 'Search')}${tabBtn('match', 'JD match')}${tabBtn('mine', `My profiles (${m.total})`)}</div><div id="cs-body"></div>`);
   if (CS.tab === 'mine') cDrawMine(); else if (CS.tab === 'match') cDrawMatch(); else await cDrawSearch();
+}
+
+function cBulkOpen() {
+  modal(`<h2>Upload resumes</h2><p class="muted small">Choose many PDF or DOCX files. A private profile is made for each one. Check the details afterwards.</p>
+    <label>Files<input type="file" id="bk-files" multiple accept=".pdf,.docx"></label>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="bk-ok" style="width:auto;flex:none;margin:0"> I am allowed to store these resumes (the candidates shared them with us)</label>
+    <div class="actions"><button type="button" data-c="bulk-go">Upload</button><button type="button" class="ghost" data-c="close">Close</button></div>
+    <p id="bk-sum" class="small"></p><div id="bk-list" class="small" style="max-height:260px;overflow:auto"></div>`);
+}
+
+async function cBulkRun() {
+  const files = [...($('#bk-files')?.files || [])];
+  if (!files.length) throw new Error('Choose resume files first.');
+  if (!$('#bk-ok').checked) throw new Error('Tick the permission box first.');
+  const list = $('#bk-list'); list.innerHTML = '';
+  let added = 0, dup = 0, failed = 0;
+  for (const [i, file] of files.entries()) {
+    if (!list.isConnected) break; // window closed: stop uploading
+    let line;
+    try {
+      if (file.size > 5 * 1024 * 1024) throw new Error('larger than 5 MB');
+      const fd = new FormData(); fd.append('consent', 'true'); fd.append('file', file);
+      const r = await api('/consultants/bulk', { method: 'POST', form: fd });
+      if (r.duplicate) { dup++; line = `Already there: ${esc(r.full_name)}`; }
+      else { added++; line = `Added: <b>${esc(r.full_name)}</b>, ${esc(r.title)}, ${r.skills.length} skills${r.missing.length ? ` <span style="color:var(--amber)">Fill in: ${esc(r.missing.join(', '))}</span>` : ''}`; }
+    } catch (e) { failed++; line = `Failed: ${esc(e.message)}`; }
+    list.insertAdjacentHTML('beforeend', `<div style="margin:0 0 6px"><span class="muted">${esc(file.name)}</span><br>${line}</div>`);
+    $('#bk-sum').textContent = `${i + 1} of ${files.length} done. Added ${added}, already there ${dup}, failed ${failed}.`;
+  }
+  CS.tab = 'mine'; CS.mine = (await api('/consultants/mine')).rows;
+  if ($('#cs-body')) cDrawMine();
+}
+
+// Questions for the first call: only what the profile does not already answer.
+function cQuestions(x, jd) {
+  const q = (x.missing_must || []).map((s) => `Have you worked with ${s}? Which project, and when last?`);
+  for (const [s, need] of Object.entries(jd.skill_years || {})) if (x.evidence?.[s] && x.evidence[s].years < need) q.push(`How many years of ${s} in total? Resume dates show ${x.evidence[s].years}, JD asks ${need}+.`);
+  if (!x.work_auth) q.push('What is your work authorization?');
+  if (jd.location && jd.mode !== 'remote' && (x.distance_miles == null || x.distance_miles > 50)) q.push(`Can you work ${jd.mode === 'hybrid' ? 'hybrid' : 'onsite'} in ${jd.location.city}, ${jd.location.state}? Would you relocate?`);
+  if (x.rate_usd_hr == null) q.push('What rate do you expect, and on C2C, W2 or 1099?');
+  if (!x.available_from) q.push('When can you start?');
+  q.push('May we submit your profile for this role? Has anyone already submitted you to this client?');
+  return q;
 }
 
 async function cDrawSearch() {
@@ -675,6 +718,7 @@ async function cRunMatch() {
     <div class="cx-head"><button type="button" class="cname" data-c="view" data-id="${x.id}">${esc(x.full_name)}</button><span class="cx-title">${esc(x.title)}</span>${x.mine ? '<span class="badge">yours</span>' : ''}<span class="badge">${x.score}% fit</span><span class="badge">${x.matched}/${used.length} skills</span></div>
     <div class="cx-skills">${(x.matched_skills || []).map((s) => chip(s, x.evidence?.[s])).join('')}</div>
     ${x.missing_must?.length ? `<p class="small" style="margin:6px 0 0"><b>Missing must-have:</b> ${x.missing_must.map(esc).join(', ')}</p>` : ''}${x.resume_only?.length ? `<p class="muted small" style="margin:4px 0 0">Found only in resume: ${x.resume_only.map(esc).join(', ')}</p>` : ''}${x.flags?.length ? `<p class="small" style="margin:4px 0 0;color:var(--amber)">Check: ${x.flags.map(esc).join(' · ')}</p>` : ''}
+    <details class="small" style="margin:6px 0 0"><summary>Call questions</summary><ol>${cQuestions(x, r.jd || {}).map((t) => `<li>${esc(t)}</li>`).join('')}</ol></details>
     <div class="cx-foot"><span class="muted small">${esc(cWhere(x) || 'Location not set')}${x.distance_miles != null ? ` (${x.distance_miles} mi)` : ''} · ${esc(x.work_auth || 'Auth not set')} · ${x.rate_usd_hr != null ? '$' + esc(x.rate_usd_hr) + '/hr' : 'Rate not set'} · Available: ${x.available_from ? esc(cDate(x.available_from)) : 'Now'}</span><div class="r"><button type="button" class="ghost small" data-c="view" data-id="${x.id}">View</button></div></div></div>`).join('');
   $('#cm-results').innerHTML = `${used.length ? cJdSummary(r) : ''}${r.rows.length ? `<div class="panel"><div class="cs-list">${rows}</div></div>` : `<div class="panel"><p>${used.length ? 'No available consultants match these skills and filters.' : 'No known skills found in this JD. Type them in the Skills field.'}</p></div>`}`;
 }
@@ -978,6 +1022,8 @@ document.addEventListener('click', (ev) => {
   if (c === 'close') return closeModal();
   if (c === 'tab') { CS.tab = t.dataset.t; return busy(null, consultantsPage); }
   if (c === 'new') return cOpenForm(null);
+  if (c === 'bulk') return cBulkOpen();
+  if (c === 'bulk-go') return busy(t, cBulkRun);
   if (c === 'edit') return cOpenForm(id);
   if (c === 'hsel') return cHotCount();
   if (c === 'hotlist') return busy(t, cHotOpen);
