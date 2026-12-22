@@ -7,6 +7,7 @@ import { buildSourcing, buildStrings, searchPeople, searchGithub } from './lib/s
 import { config } from './config.js';
 import { askLlm } from './ai.js';
 import { JD_PROMPT, stripContacts, mergeAi } from './lib/jd-ai.js';
+import { JUDGE_PROMPT, judgeInput, applyVerdicts } from './lib/judge.js';
 import { jdKey, cacheGet, cachePut } from './lib/ai-usage.js';
 import { parseResume } from './lib/resume-parse.js';
 
@@ -251,11 +252,23 @@ consultants.post('/source', sourceLimiter, async (req, res) => {
   const s = buildSourcing(b, SKILLS);
   const plan = buildStrings(b);
   if (!plan.strings.length) bad('Choose at least one skill.');
-  const out = { strings: plan.strings, links: s.links.filter((l) => !l.label.startsWith('LinkedIn')), linkedin: null, github: null, notes: [] };
+  const out = { strings: plan.strings, live: plan.live.map((x) => x.query), links: s.links.filter((l) => !l.label.startsWith('LinkedIn')), linkedin: null, github: null, notes: [] };
   if (await canSeeOthers(req)) {
     await Promise.all([
       config.braveKey && searchPeople(plan, config.braveKey, { city: String(b.location || '').split(',')[0].trim() })
-        .then((r) => { out.linkedin = r.rows; out.notes.push(...r.notes); }),
+        .then(async (r) => {
+          out.linkedin = r.rows; out.live = r.ran; out.notes.push(...r.notes);
+          if (!r.rows.length || !config.ai.baseUrl) { out.linkedin = r.rows.map(({ more, ...x }) => x); return; }
+          const job = { must: csv(b.skills, 8, 40), nice: csv(b.nice, 4, 40), title: txt(b.title, 80), minExp: Number(b.min_exp) || null };
+          try {
+            const verdicts = await askLlm(JUDGE_PROMPT, judgeInput(job, r.rows), { tenantId: tid(req), feature: 'judge' });
+            out.linkedin = applyVerdicts(r.rows, verdicts);
+          } catch (e) {
+            console.warn('[judge] AI could not check the profiles:', e.message);
+            out.notes.push('AI check did not run, so these are ranked by skill words only.');
+          }
+          out.linkedin = out.linkedin.map(({ more, ...x }) => x);
+        }),
       s.queries.github && searchGithub(s.queries.github, config.githubToken)
         .then((r) => { out.github = r; }, (e) => { out.notes.push(`github: ${e.message}`); }),
     ]);
