@@ -75,7 +75,7 @@ function authView(mode = 'login') {
     ${mode === 'signup' ? '<label>Company or brand name<input name="company" required autocomplete="organization"></label>' : ''}
     <label>Email<input name="email" type="email" required autocomplete="email"></label>
     <label>Password<input name="password" type="password" required minlength="8" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}"></label>
-    <button>${mode === 'login' ? 'Log in' : 'Create account'}</button></form></div></div>`;
+    <button>${mode === 'login' ? 'Log in' : 'Create account'}</button></form>${mode === 'login' ? '<p class="small"><a href="#" data-act="forgot">Forgot password?</a></p>' : ''}</div></div>`;
 }
 
 // ---------- shell ----------
@@ -1241,6 +1241,10 @@ document.addEventListener('input', (ev) => {
 
 document.addEventListener('click', (ev) => {
   const t = ev.target.closest('[data-act],button[data-mode]'); if (!t) return;
+  if (t.dataset.act === 'forgot') {
+    ev.preventDefault();
+    return modal('<h2>Reset password</h2><p class="muted">We will email you a link to set a new password.</p><form data-form="forgot"><label>Email<input name="email" type="email" required autocomplete="email"></label><div class="actions"><button type="button" class="ghost" data-act="close">Cancel</button><button>Send link</button></div></form>');
+  }
   if (t.dataset.mode) { render.mode = t.dataset.mode; return authView(render.mode); }
   const { act, id } = t.dataset;
   const done = (fn) => busy(t, fn);
@@ -1326,6 +1330,13 @@ document.addEventListener('submit', async (ev) => {
       const r = await api('/auth/' + (f.dataset.mode === 'signup' ? 'signup' : 'login'), { method: 'POST', body: val });
       if (r.verify) { f.innerHTML = '<p><b>Check your inbox.</b> We sent a confirmation link to ' + esc(r.email) + '. Click it, then log in.</p>'; return; }
       token = r.token; localStorage.setItem('dk_token', token); me = null; location.hash = '#/overview'; render();
+    } else if (kind === 'forgot') {
+      await api('/auth/forgot', { method: 'POST', body: val });
+      f.innerHTML = '<p>If an account exists for that email, a reset link is on its way. It works for 30 minutes.</p><div class="actions"><button type="button" data-act="close">OK</button></div>';
+    } else if (kind === 'reset') {
+      await api('/auth/reset', { method: 'POST', body: { token: f.dataset.token, password: val.password } });
+      token = null; me = null; localStorage.removeItem('dk_token');
+      closeModal(); render(); toast('Password changed. Log in with the new one.');
     } else if (kind === 'tenant') { await api('/tenant', { method: 'PATCH', body: val }); me = null; toast('Saved.'); render(); }
     else if (kind === 'key') {
       const r = await api('/keys', { method: 'POST', body: val });
@@ -1398,6 +1409,16 @@ document.addEventListener('submit', async (ev) => {
   try { await api('/tenant', { method: 'PATCH', body: { name } }); me = null; closeModal(); toast('Saved.'); render(); }
   catch (e) { if (!e.handled) toast(e.message, true); }
 });
+
+// ---------- password reset link (/#reset=...) ----------
+function resetReturn() {
+  const m = location.hash.match(/^#reset=([\w.-]+)$/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname);
+  modal(`<h2>Set a new password</h2><form data-form="reset" data-token="${esc(m[1])}"><label>New password<input name="password" type="password" required minlength="8" autocomplete="new-password"></label><div class="actions"><button>Save password</button></div></form>`);
+}
+window.addEventListener('hashchange', resetReturn);
+resetReturn();
 
 window.addEventListener('beforeunload', (e) => { if ((ed.dirty && $('#cform')) || (jr.dirty && $('#jform'))) { e.preventDefault(); e.returnValue = ''; } });
 

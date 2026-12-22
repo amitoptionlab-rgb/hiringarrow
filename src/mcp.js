@@ -1,5 +1,5 @@
 import express from 'express';
-import jwt from 'jsonwebtoken';
+import { signSession } from './lib/session.js';
 import { config } from './config.js';
 import { q } from './db.js';
 import { keyAuth } from './v1.js';
@@ -13,7 +13,7 @@ const VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 async function internal(req, method, path, body) {
   const { rows: [u] } = await q(`SELECT id FROM users WHERE tenant_id = $1 ORDER BY (role = 'owner') DESC, created_at LIMIT 1`, [req.key.tenant_id]);
-  const token = jwt.sign({ uid: u.id, tid: req.key.tenant_id, role: 'owner' }, config.jwtSecret, { expiresIn: '2m' });
+  const token = await signSession(u, { tid: req.key.tenant_id, role: 'owner', expiresIn: '2m' });
   const r = await fetch(`http://127.0.0.1:${config.port}/api${path}`, { method, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error([j.error, ...(j.errors || [])].filter(Boolean).join(' | ') || `Request failed (${r.status})`);
