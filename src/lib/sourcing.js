@@ -53,3 +53,81 @@ export async function searchGithub(query, token, fetchFn = fetch) {
   const d = await getJson(fetchFn, 'https://api.github.com/search/users?per_page=20&q=' + encodeURIComponent(query), headers);
   return (d.items || []).filter((x) => /^https:\/\/github\.com\/[\w-]+$/.test(x.html_url || '')).map((x) => ({ url: x.html_url, title: x.login }));
 }
+
+// ---------- skill-wise Boolean strings from a JD ----------
+// Titles differ from company to company, so these strings use skills only. Brave takes at most 400 characters and 50 words.
+const fits = (q) => q.length <= 400 && q.split(/\s+/).length <= 50;
+
+export function buildStrings({ skills, nice, any, aliases, location } = {}) {
+  const must = list(skills, 8), extra = list(nice, 4).filter((s) => !must.includes(s));
+  const also = aliases && typeof aliases === 'object' ? aliases : {};
+  const spell = (k) => [k, ...list(Object.hasOwn(also, k) ? also[k] : [], 5)];
+  // "Java or Kotlin" is one requirement. Order is kept: the JD reader puts the most important skill first.
+  const used = new Set();
+  const group = (s) => {
+    const g = (Array.isArray(any) ? any : []).map((x) => list(x, 6)).find((x) => x.includes(s));
+    const names = (g ? [s, ...g.filter((x) => x !== s && must.includes(x))] : [s]).filter((x) => !used.has(x));
+    names.forEach((x) => used.add(x));
+    return names.length ? { label: names.join(' or '), names, terms: names.flatMap(spell) } : null;
+  };
+  const core = must.map(group).filter(Boolean), good = extra.map(group).filter(Boolean);
+  if (!core.length) return { strings: [], groups: [] };
+
+  const [a, b, c, d] = core;
+  const wide = core.slice(1, 4);
+  const plans = [
+    ['Top skills', [a, b, c]],
+    ['Different third skill', d && [a, b, d]],
+    ['Second angle', (good[0] || d) && c && [a, c, good[0] || d]],
+    ['Wider net', wide.length > 1 && [a, { names: wide.flatMap((g) => g.names), terms: wide.flatMap((g) => g.terms) }]],
+  ];
+  const places = linkedinPlaces(clean(location, 60)).map((p) => `"${p}"`);
+  const clause = (g, n) => {
+    const terms = [...new Set(g.names.flatMap((k) => spell(k).slice(0, n)))].map(quote);
+    return terms.length > 1 ? `(${terms.join(' OR ')})` : terms[0];
+  };
+  const write = (groups) => {
+    for (let parts = groups; parts.length; parts = parts.slice(0, -1)) {
+      for (const [n, p] of [[3, places.length], [2, places.length], [2, 1], [1, 1]]) {
+        const where = p > 1 ? `(${places.slice(0, p).join(' OR ')})` : places[0];
+        const q = [...parts.map((g) => clause(g, n)), where].join(' ');
+        if (fits(`site:www.linkedin.com/in ${q}`)) return q;
+      }
+    }
+    return '';
+  };
+  const seen = new Set();
+  const strings = [];
+  for (const [label, groups] of plans) {
+    if (!groups) continue;
+    const q = write(groups.filter(Boolean));
+    if (q && !seen.has(q)) { seen.add(q); strings.push({ label, keywords: q, query: `site:www.linkedin.com/in ${q}` }); }
+  }
+  return { strings, groups: [...core.map((g, i) => ({ ...g, weight: Math.max(2, 6 - i) })), ...good.map((g) => ({ ...g, weight: 1 }))] };
+}
+
+const RECRUITER = /recruiter|recruiting|talent acquisition|staffing|sourcer/i;
+
+// Runs every string, merges the same person and ranks by the skills visible in the search result text.
+export async function searchPeople({ strings, groups }, key, { fetchFn = fetch, city = '', wait = 1100 } = {}) {
+  const people = new Map(), notes = [];
+  const total = groups.reduce((n, g) => n + g.weight, 0);
+  for (const [i, s] of strings.entries()) {
+    // The smaller Brave plans allow one request a second.
+    if (i && wait) await new Promise((done) => setTimeout(done, wait));
+    let found;
+    try { found = await searchLinkedin(s.query, [], key, fetchFn, city); } catch (e) { notes.push(`${s.label}: ${e.message}`); continue; }
+    for (const x of found) {
+      if (RECRUITER.test(x.title)) continue;
+      const id = x.url.toLowerCase().split(/[?#]/)[0].replace(/\/+$/, '');
+      const old = people.get(id);
+      if (old) { old.text += ` ${x.title} ${x.snippet}`; old.found_by += 1; old.place ||= x.place; }
+      else people.set(id, { url: x.url, title: x.title, snippet: x.snippet, place: x.place, found_by: 1, text: `${x.title} ${x.snippet}` });
+    }
+  }
+  const rows = [...people.values()].map(({ text, ...p }) => {
+    const hit = groups.filter((g) => matched(text, g.terms).length);
+    return { ...p, matched: hit.map((g) => g.label), missing: groups.filter((g) => !hit.includes(g)).map((g) => g.label), score: Math.round(hit.reduce((n, g) => n + g.weight, 0) / total * 100) };
+  }).sort((x, y) => y.score - x.score || y.found_by - x.found_by || y.place - x.place).slice(0, 30);
+  return { rows, notes };
+}
