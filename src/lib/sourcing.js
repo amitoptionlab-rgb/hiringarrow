@@ -130,26 +130,48 @@ export function buildStrings({ skills, nice, any, aliases, roles, location } = {
 
 const RECRUITER = /recruiter|recruiting|talent acquisition|staffing|sourcer/i;
 
+// Second round: what good profiles call themselves, plus spellings the first round did not use.
+export function followUps(rows, { live, groups }, city = '') {
+  const main = groups[0];
+  const where = city ? ` "${city}"` : ' "United States"';
+  const headlines = rows.filter((r) => r.matched.includes(main.label))
+    .map((r) => clean(String(r.title).replace(/\s*\|\s*LinkedIn\s*$/i, '').split(/\s+[-–|]\s+/)[1], 60).replace(/\s+(?:at|@)\s.*$/i, '').replace(/\.{2,}|…/g, '').trim().toLowerCase())
+    .filter((h) => h.length > 5 && h.split(' ').length <= 6);
+  const words = [...new Set(headlines)].slice(0, 2).map((h) => [h, main.terms[0]]);
+  for (const g of groups.slice(0, 3)) for (const t of g.terms.slice(1, 3)) words.push(g === main ? [t] : [main.terms[0], t]);
+  const done = new Set(live.map((x) => x.query));
+  return words.map((w) => ({ label: 'Second round', query: `site:www.linkedin.com/in ${w.map((x) => `"${x}"`).join(' ')}${where}` }))
+    .filter((x) => !done.has(x.query)).slice(0, 3);
+}
+
 // Runs every live query, merges the same person and ranks by the skills visible in the search result text.
+// When fewer than five people show half the skills, a second round searches again.
 export async function searchPeople({ live, groups }, key, { fetchFn = fetch, city = '', wait = 1100 } = {}) {
-  const people = new Map(), notes = [];
+  const people = new Map(), notes = [], ran = [];
   const total = groups.reduce((n, g) => n + g.weight, 0);
-  for (const [i, s] of live.entries()) {
-    // The smaller Brave plans allow one request a second.
-    if (i && wait) await new Promise((done) => setTimeout(done, wait));
-    let found;
-    try { found = await searchLinkedin(s.query, [], key, fetchFn, city); } catch (e) { notes.push(`${s.label}: ${e.message}`); continue; }
-    for (const x of found) {
-      if (RECRUITER.test(x.title)) continue;
-      const id = x.url.toLowerCase().split(/[?#]/)[0].replace(/\/+$/, '');
-      const old = people.get(id);
-      if (old) { old.text += ` ${x.title} ${x.snippet}`; old.found_by += 1; old.place ||= x.place; }
-      else people.set(id, { url: x.url, title: x.title, snippet: x.snippet, place: x.place, found_by: 1, text: `${x.title} ${x.snippet}` });
+  const run = async (queries) => {
+    for (const s of queries) {
+      // The smaller Brave plans allow one request a second.
+      if (ran.length && wait) await new Promise((done) => setTimeout(done, wait));
+      ran.push(s.query);
+      let found;
+      try { found = await searchLinkedin(s.query, [], key, fetchFn, city); } catch (e) { notes.push(`${s.label}: ${e.message}`); continue; }
+      for (const x of found) {
+        if (RECRUITER.test(x.title)) continue;
+        const id = x.url.toLowerCase().split(/[?#]/)[0].replace(/\/+$/, '');
+        const old = people.get(id);
+        if (old) { old.text += ` ${x.title} ${x.snippet}`; old.found_by += 1; old.place ||= x.place; }
+        else people.set(id, { url: x.url, title: x.title, snippet: x.snippet, place: x.place, found_by: 1, text: `${x.title} ${x.snippet}` });
+      }
     }
-  }
-  const rows = [...people.values()].map(({ text, ...p }) => {
+  };
+  const ranked = () => [...people.values()].map(({ text, ...p }) => {
     const hit = groups.filter((g) => matched(text, g.terms).length);
     return { ...p, matched: hit.map((g) => g.label), missing: groups.filter((g) => !hit.includes(g)).map((g) => g.label), score: Math.round(hit.reduce((n, g) => n + g.weight, 0) / total * 100) };
-  }).sort((x, y) => y.score - x.score || y.found_by - x.found_by || y.place - x.place).slice(0, 30);
-  return { rows, notes };
+  }).sort((x, y) => y.score - x.score || y.found_by - x.found_by || y.place - x.place);
+  await run(live);
+  let rows = ranked();
+  // No second round after an error: it would only hit the same limit.
+  if (!notes.length && rows.filter((r) => r.score >= 50).length < 5) { await run(followUps(rows, { live, groups }, city)); rows = ranked(); }
+  return { rows: rows.slice(0, 30), notes, ran };
 }

@@ -1,3 +1,4 @@
+import { judgeInput, applyVerdicts } from '../src/lib/judge.js';
 import { buildSourcing, buildStrings, searchPeople, searchLinkedin, searchGithub } from '../src/lib/sourcing.js';
 let failed = 0;
 const check = (name, ok, extra) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '   -> ' + JSON.stringify(extra)}`); if (!ok) failed++; };
@@ -43,6 +44,19 @@ const pages = async () => ({ ok: true, json: async () => ({ web: { results: call
   { url: 'https://www.linkedin.com/in/hr', title: 'Technical Recruiter', description: 'Teamcenter' },
 ] } }) });
 const found = await searchPeople(plan, 'k', { fetchFn: pages, wait: 0 });
-check('merged, ranked, recruiters removed', found.rows.length === 2 && found.rows[0].url.includes('/best') && found.rows[0].matched.length === 3 && found.rows[0].found_by === 6, found.rows);
+check('merged, ranked, recruiters removed', found.rows.length === 2 && found.rows[0].url.includes('/best') && found.rows[0].matched.length === 3 && found.rows[0].found_by === 9, found.rows);
 check('a failed search is reported', (await searchPeople(plan, 'k', { fetchFn: fake({}, false, 429), wait: 0 })).notes.length === 6);
+check('second round runs when few are good', found.ran.length === 9 && found.ran.length === new Set(found.ran).size, found.ran);
+const enough = async () => ({ ok: true, json: async () => ({ web: { results: [1, 2, 3, 4, 5].map((n) => ({ url: `https://www.linkedin.com/in/p${n}`, title: 'Dev', description: 'teamcenter substance compliance active workspace' })) } }) });
+check('no second round when enough are good', (await searchPeople(plan, 'k', { fetchFn: enough, wait: 0 })).ran.length === 6);
+const rows = [
+  { title: 'Ravi Kumar - PLM Developer | LinkedIn', snippet: 'Ravi builds Teamcenter substance compliance. ravi@x.com', score: 60 },
+  { title: 'Asha - Student', snippet: 'Teamcenter course', score: 90 },
+  { title: 'Sam - Engineer', snippet: 'CAD work', score: 10 },
+];
+check('name and email are not sent', !/ravi/i.test(judgeInput({ must: ['teamcenter'] }, rows)), judgeInput({ must: ['teamcenter'] }, rows));
+const v = applyVerdicts(rows, { people: [{ id: 1, verdict: 'strong', evidence: 'builds Teamcenter substance compliance', why: 'hands on' }, { id: 2, verdict: 'no', evidence: 'Teamcenter course', why: 'student' }, { id: 3, verdict: 'strong', evidence: '10 years Teamcenter', why: 'expert' }] });
+check('proven strong first, proven no last', v[0].verdict === 'strong' && v[2].verdict === 'no', v);
+check('made-up proof becomes maybe', v[1].title.startsWith('Sam') && v[1].verdict === 'maybe' && !v[1].evidence, v[1]);
+check('bad AI reply keeps the rows', applyVerdicts(rows, null).length === 3);
 process.exit(failed ? 1 : 0);

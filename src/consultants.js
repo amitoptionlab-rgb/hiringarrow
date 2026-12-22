@@ -7,6 +7,7 @@ import { buildSourcing, buildStrings, searchPeople, searchGithub } from './lib/s
 import { config } from './config.js';
 import { askLlm } from './ai.js';
 import { JD_PROMPT, stripContacts, mergeAi } from './lib/jd-ai.js';
+import { JUDGE_PROMPT, judgeInput, applyVerdicts } from './lib/judge.js';
 import { jdKey, cacheGet, cachePut } from './lib/ai-usage.js';
 import { parseResume } from './lib/resume-parse.js';
 
@@ -255,7 +256,19 @@ consultants.post('/source', sourceLimiter, async (req, res) => {
   if (await canSeeOthers(req)) {
     await Promise.all([
       config.braveKey && searchPeople(plan, config.braveKey, { city: String(b.location || '').split(',')[0].trim() })
-        .then((r) => { out.linkedin = r.rows; out.notes.push(...r.notes); }),
+        .then(async (r) => {
+          out.linkedin = r.rows; out.live = r.ran; out.notes.push(...r.notes);
+          if (!r.rows.length || !config.ai.baseUrl) return;
+          const job = { must: csv(b.skills, 8, 40), nice: csv(b.nice, 4, 40), title: txt(b.title, 80), minExp: Number(b.min_exp) || null };
+          try {
+            const top = r.rows.slice(0, 20);
+            const verdicts = await askLlm(JUDGE_PROMPT, judgeInput(job, top), { tenantId: tid(req), feature: 'judge' });
+            out.linkedin = [...applyVerdicts(top, verdicts), ...r.rows.slice(20)];
+          } catch (e) {
+            console.warn('[judge] AI could not check the profiles:', e.message);
+            out.notes.push('AI check did not run, so these are ranked by skill words only.');
+          }
+        }),
       s.queries.github && searchGithub(s.queries.github, config.githubToken)
         .then((r) => { out.github = r; }, (e) => { out.notes.push(`github: ${e.message}`); }),
     ]);
