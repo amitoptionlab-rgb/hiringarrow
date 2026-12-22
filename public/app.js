@@ -814,18 +814,23 @@ async function cMark(t) {
   if ($('#cm-stats')) $('#cm-stats').innerHTML = cStats(stats);
 }
 
-const cCard = (x, i) => `<div class="small" style="margin:0 0 10px">${cLink(x.url, x.title)} ${x.tag ? `<span class="badge">${esc(x.tag)}</span> ` : ''}${x.verdict ? `<span class="badge"><b>AI: ${esc({ strong: 'Strong', maybe: 'Maybe', no: 'No' }[x.verdict])}</b></span> ` : ''}<span class="badge">${x.score}% skills seen</span>${x.place ? ' <span class="badge">location seen</span>' : ''}${x.why ? `<div>${esc(x.why)}${x.evidence ? ` <span class="muted">(preview says: “${esc(x.evidence)}”)</span>` : ''}</div>` : ''}${x.confirm ? `<div>Confirm on call: ${esc(x.confirm)}</div>` : ''}<div>Seen: ${x.matched.map(esc).join(', ') || 'none in the preview text'}</div>${x.missing.length ? `<div class="muted">Ask about: ${x.missing.map(esc).join(', ')}</div>` : ''}${x.snippet ? `<div class="muted">${esc(x.snippet)}</div>` : ''}${cMarkButtons(x, i)}</div>`;
+const cCard = (x, i) => `<div class="small" style="margin:0 0 10px">${cLink(x.url, x.title)} ${x.tag ? `<span class="badge">${esc(x.tag)}</span> ` : ''}${x.verdict ? `<span class="badge"><b>AI: ${esc({ strong: 'Strong', maybe: 'Maybe', no: 'No' }[x.verdict])}</b></span> ` : ''}<span class="badge">${x.score}% skills seen</span>${x.place ? ' <span class="badge">location seen</span>' : ''}${x.weak ? ` <span class="badge">${esc(x.weak)}</span>` : ''}${x.why ? `<div>${esc(x.why)}${x.evidence ? ` <span class="muted">(preview says: “${esc(x.evidence)}”)</span>` : ''}</div>` : ''}${x.confirm ? `<div>Confirm on call: ${esc(x.confirm)}</div>` : ''}<div>Seen: ${x.matched.map(esc).join(', ') || 'none in the preview text'}</div>${x.missing.length ? `<div class="muted">Ask about: ${x.missing.map(esc).join(', ')}</div>` : ''}${x.snippet ? `<div class="muted">${esc(x.snippet)}</div>` : ''}${cMarkButtons(x, i)}</div>`;
 
 // CS.found holds every result of this search; hidden ones were marked Wrong for this job.
 function cDrawPeople() {
   const box = $('#cm-people'); if (!box) return;
   const all = CS.found.map((x, i) => [x, i]);
-  const shown = all.filter(([x]) => !x.hidden), hidden = all.filter(([x]) => x.hidden);
+  const hidden = all.filter(([x]) => x.hidden);
+  // A Right mark always wins over the automatic sorting.
+  const isWeak = ([x]) => x.weak && x.mark !== 'right';
+  const shown = all.filter((r) => !r[0].hidden && !isWeak(r)), weak = all.filter((r) => !r[0].hidden && isWeak(r));
+  const weakOpen = box.querySelector('.cm-weak')?.open;
   const cards = (rows) => rows.map(([x, i]) => cCard(x, i)).join('');
   const ai = shown.some(([x]) => x.verdict) ? ` · AI: ${['strong', 'maybe', 'no'].map((v) => `${shown.filter(([x]) => x.verdict === v).length} ${v}`).join(', ')}` : '';
-  const open = box.querySelector('details')?.open;
+  const open = box.querySelector('.cm-hidden')?.open;
   box.innerHTML = `<p style="margin:10px 0 4px"><b>LinkedIn profiles</b> (${shown.length})${ai}</p>${cards(shown) || '<div class="muted small">No profiles found. Drop a skill or clear the location.</div>'}
-    ${hidden.length ? `<details class="cm-more"${open ? ' open' : ''}><summary>Hidden: ${hidden.length} you marked Wrong for this job</summary>${cards(hidden)}</details>` : ''}
+    ${weak.length ? `<details class="cm-more cm-weak"${weakOpen ? ' open' : ''}><summary>Weak matches: ${weak.length} (AI said no, student or trainee, or no skill seen)</summary>${cards(weak)}</details>` : ''}
+    ${hidden.length ? `<details class="cm-more cm-hidden"${open ? ' open' : ''}><summary>Hidden: ${hidden.length} you marked Wrong for this job</summary>${cards(hidden)}</details>` : ''}
     ${CS.srcPage < 9 && !CS.noMore ? '<div class="actions" style="margin:6px 0"><button type="button" class="ghost" data-c="more">Load more profiles</button></div>' : ''}`;
 }
 

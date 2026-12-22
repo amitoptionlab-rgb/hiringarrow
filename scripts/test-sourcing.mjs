@@ -1,6 +1,6 @@
 import { deepInput, applyDeep } from '../src/lib/deep.js';
 import { preview, judgeInput, applyVerdicts } from '../src/lib/judge.js';
-import { buildSourcing, buildStrings, followUps, defaultModes, searchPeople, searchLinkedin, searchGithub, personId, headlineOf, learnedQueries, similarQueries, bestFirst } from '../src/lib/sourcing.js';
+import { buildSourcing, buildStrings, followUps, defaultModes, searchPeople, searchLinkedin, searchGithub, personId, headlineOf, learnedQueries, similarQueries, bestFirst, weakReason } from '../src/lib/sourcing.js';
 let failed = 0;
 const check = (name, ok, extra) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '   -> ' + JSON.stringify(extra)}`); if (!ok) failed++; };
 const s = buildSourcing({ titles: ['java developer'], skills: ['java', 'spring boot'], location: 'Dallas' });
@@ -128,4 +128,9 @@ check('no Strong without proof for every Must', deep.verdict === 'maybe', deep);
 check('a skill the AI skipped is shown', deep.skills[3].status === 'unclear', deep);
 check('bad AI reply is safe', applyDeep(job, null, profile).verdict === 'maybe');
 check('job is in the deep input', deepInput(job, profile).includes('Required skills: java, kafka'));
+check('AI no is weak', weakReason({ verdict: 'no', matched: ['java'], title: 'A - Dev' }) === 'AI says no');
+check('student headline is weak', weakReason({ matched: ['java'], title: 'A - Java Student' }) !== '');
+check('no skill seen is weak', weakReason({ verdict: 'maybe', matched: [], title: 'A - Dev' }) !== '');
+check('seeking work is not weak', weakReason({ matched: ['java'], title: 'A - Java Developer seeking C2C' }) === '');
+check('international is not intern', weakReason({ matched: ['java'], title: 'A - Developer at International Bank' }) === '');
 process.exit(failed ? 1 : 0);
