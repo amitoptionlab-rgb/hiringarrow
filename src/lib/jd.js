@@ -18,7 +18,8 @@ function sections(jd) {
     const t = line.trim();
     if (!t) continue;
     const heading = t.length < 60 && (/:$/.test(t) || !/[,.]/.test(t));
-    if (heading && NICE.test(t)) { inNice = true; nice.push(t); continue; }
+    const inline = /:\s*\S/.test(t);
+    if (heading && !inline && NICE.test(t)) { inNice = true; nice.push(t); continue; }
     if (heading && MUST_HEAD.test(t)) inNice = false;
     (inNice || NICE.test(t) ? nice : must).push(t);
   }
@@ -40,7 +41,8 @@ function anyOf(text, skills, terms) {
 }
 
 export function parseJd(raw, dict, extraSkills = [], titleList = []) {
-  const jd = String(raw || '').toLowerCase();
+  // "React JS" is React, not React plus JavaScript.
+  const jd = String(raw || '').toLowerCase().replace(/\b(react|node|angular|vue)[ -]js\b/g, '$1js');
   const { must: mustText, nice: niceText } = sections(jd);
   const alias = new Map(Object.entries(dict).flatMap(([k, al]) => al.map((a) => [a, k])));
   const terms = new Map(Object.entries(dict).map(([k, al]) => [k, [k, ...al]]));
@@ -75,12 +77,26 @@ export function parseJd(raw, dict, extraSkills = [], titleList = []) {
       if (hit) { skill_years[k] = +hit[1]; break; }
     }
   }
+  // "$60/hr", "$55-60/hr", "55/hr to 65/hr". The "$" is optional because "/hr" already says it is pay.
+  const pay = /(?<![\d.,])(\d{2,3})(?:\s?(?:\/|per )\s?(?:hr|hour))?(?:\s?(?:-|–|to)\s?\$?\s?(\d{2,3}))?\s?(?:\/|per )\s?(?:hr\b|hour)/.exec(jd);
+  const rate = pay ? { min: +pay[1], max: +(pay[2] || pay[1]) } : null;
+  const duration = /\bduration\s*[:\-–]\s*([^\n|]{2,30})/.exec(jd)?.[1]?.trim() || null;
+  const AREA = '(banking|healthcare|insurance|retail|telecom|pharma|financial services|capital markets)';
+  const domain = (new RegExp(`\\b${AREA}\\s+(?:domain|industry)`).exec(jd) || new RegExp(`\\b(?:domain|industry)\\s*[:\\-–]\\s*${AREA}`).exec(jd))?.[1] || null;
+  const local_only = /\blocals? (?:candidates? )?only\b|\bonly locals?\b|\bmust be local\b|\bno relocation\b/.test(jd);
+  const days = +(/\b([1-4])\s*days?\s*(?:a week\s*|per week\s*)?(?:on-?site|in (?:the )?office)/.exec(jd)?.[1] || 0);
+  const mode = days || /\bhybrid\b/.test(jd) ? 'hybrid' : /\bon-?site\b/.test(jd) ? 'onsite' : /\bremote\b/.test(jd) ? 'remote' : null;
+  const location = findLocation(raw);
+  // Things a recruiter should get from the client before calling anyone.
+  const ask = [!must.length && 'must-have skills', !location && mode !== 'remote' && 'location', !mode && 'onsite or remote',
+    !rate && 'rate', !auth.length && !authNo.length && 'visa', !years.length && 'years of experience'].filter(Boolean);
   return {
-    skill_years, location: findLocation(raw),
+    rate, duration, domain, local_only, onsite_days: days || null, ask,
+    skill_years, location,
     must, nice, any: anyOf(mustText, must, terms), titles, min_exp: years.length ? Math.max(...years) : null,
     work_auth: [...new Set(auth)], work_auth_excluded: [...new Set(authNo)],
     engagement: [...new Set(engagement)], engagement_excluded: [...new Set(engagementNo)],
-    mode: /\bhybrid\b/.test(jd) ? 'hybrid' : /\bon-?site\b/.test(jd) ? 'onsite' : /\bremote\b/.test(jd) ? 'remote' : null,
+    mode,
   };
 }
 
@@ -148,6 +164,9 @@ export function scoreCandidate(c, jd, dict, now = new Date()) {
     if (!home) flags.push(`Location not confirmed (JD: ${place})`);
     else if (!near) flags.push(`${distance} miles from ${place}${c.relocate ? ', open to relocate' : ''}`);
   }
+  if (jd.local_only && distance !== null && distance > 50) flags.push('JD asks for local candidates only');
+  if (jd.rate && c.rate_usd_hr != null && Number(c.rate_usd_hr) > jd.rate.max) flags.push(`Rate $${Number(c.rate_usd_hr)}/hr is above JD $${jd.rate.max}/hr`);
+  if (jd.domain && resume && !hasTerm(resume, jd.domain)) flags.push(`${jd.domain} domain not seen in resume`);
   flags.push(...shortSkills);
   if (related.length) flags.push(`Related skill only: ${related.join(', ')}`);
   if (listedOnly.length) flags.push(`Listed but not shown in any job: ${listedOnly.join(', ')}`);
