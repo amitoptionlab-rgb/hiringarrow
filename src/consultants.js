@@ -8,6 +8,7 @@ import { config } from './config.js';
 import { askLlm } from './ai.js';
 import { JD_PROMPT, stripContacts, mergeAi } from './lib/jd-ai.js';
 import { JUDGE_PROMPT, judgeInput, applyVerdicts } from './lib/judge.js';
+import { shortlist } from './shortlist.js';
 import { DEEP_PROMPT, deepInput, applyDeep } from './lib/deep.js';
 import { jdKey, cacheGet, cachePut } from './lib/ai-usage.js';
 import { parseResume } from './lib/resume-parse.js';
@@ -15,6 +16,7 @@ import { parseResume } from './lib/resume-parse.js';
 // Consultant profiles: add/edit your own, search public ones across tenants.
 // Mounted by api.js AFTER its auth middleware, so req.user = { uid, tid, role } is always set.
 export const consultants = express.Router();
+consultants.use('/shortlist', shortlist);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AUTH = ['USC', 'GC', 'GC-EAD', 'H1B', 'H4-EAD', 'OPT', 'CPT', 'TN', 'Other'];
@@ -423,6 +425,17 @@ const safeName = (n, kind) => {
   const base = String(n || 'resume').replace(/[^\w.\- ]+/g, '_').slice(0, 100) || 'resume';
   return base.toLowerCase().endsWith('.' + kind) ? base : `${base}.${kind}`;
 };
+
+// Text of a resume for Deep check. The file is read in memory and not stored.
+consultants.post('/source/resume-text', resumeLimiter, takeResume, async (req, res) => {
+  if (!req.file) bad('Attach a PDF or DOCX.');
+  const kind = sniff(req.file.buffer) || bad('Only PDF or DOCX files are accepted.');
+  let text;
+  try { text = String((await extractText(kind, req.file.buffer)) || '').replace(/\u0000/g, '').trim().slice(0, 30000); }
+  catch { bad('Could not read this file.'); }
+  if (!text) bad('No text found. It looks like a scanned resume.');
+  res.json({ text });
+});
 
 consultants.post('/:id/resume', resumeLimiter, takeResume, async (req, res) => {
   const id = uuid(req.params.id);

@@ -641,8 +641,8 @@ async function consultantsPage() {
   CS.mine = m.rows;
   const tabBtn = (k, l) => `<button type="button" class="${CS.tab === k ? '' : 'ghost'}" data-c="tab" data-t="${k}">${l}</button>`;
   await shell('consultants', `<div class="head"><div><h1>Consultants</h1><p class="muted">Add your bench, upload resumes and search profiles. Contact details are never shown to other companies.</p></div><div class="actions"><button type="button" class="ghost" data-c="bulk">Upload resumes</button><button type="button" data-c="new">Add consultant</button></div></div>
-  <div class="actions" style="margin-bottom:12px">${tabBtn('search', 'Search')}${tabBtn('match', 'JD match')}${tabBtn('mine', `My profiles (${m.total})`)}</div><div id="cs-body"></div>`);
-  if (CS.tab === 'mine') cDrawMine(); else if (CS.tab === 'match') cDrawMatch(); else await cDrawSearch();
+  <div class="actions" style="margin-bottom:12px">${tabBtn('search', 'Search')}${tabBtn('match', 'JD match')}${tabBtn('short', 'Shortlist')}${tabBtn('mine', `My profiles (${m.total})`)}</div><div id="cs-body"></div>`);
+  if (CS.tab === 'short') await cDrawShortlist(); else if (CS.tab === 'mine') cDrawMine(); else if (CS.tab === 'match') cDrawMatch(); else await cDrawSearch();
 }
 
 function cBulkOpen() {
@@ -760,7 +760,7 @@ function cBoolDraw() {
     <label>Search location (City, ST)<input id="cb-loc" value="${esc(cJdPlace())}" placeholder="Dallas, TX. Empty = anywhere in the US"></label>
     <div id="cm-strings"></div>
     <div class="actions" style="margin:10px 0"><button type="button" data-c="source">Find profiles outside</button></div><div id="cm-source"></div>
-    <div id="cm-deepbox"><p style="margin:14px 0 4px"><b>Deep check one profile</b></p><p class="muted small">Open a profile, copy its About and Experience (or a resume), and paste it here. The AI checks every skill and shows the proof. The text is not saved.</p><label>Profile text<textarea id="cm-deeptext" rows="6" maxlength="30000"></textarea></label><div class="actions" style="margin:6px 0"><button type="button" class="ghost" data-c="deep">Run deep check</button></div><div id="cm-deep"></div></div></details>`;
+    <div id="cm-deepbox"><p style="margin:14px 0 4px"><b>Deep check one profile</b></p><p class="muted small">Open a profile, copy its About and Experience (or a resume), and paste it here. The AI checks every skill and shows the proof. The text is not saved.</p><label>Resume file (PDF or DOCX)<input type="file" id="cm-deepfile" accept=".pdf,.docx"></label><label>Profile text<textarea id="cm-deeptext" rows="6" maxlength="30000"></textarea></label><div class="actions" style="margin:6px 0"><button type="button" class="ghost" data-c="deep">Run deep check</button></div><div id="cm-deep"></div></div></details>`;
   cModes().catch((e) => toast(e.message, true));
 }
 
@@ -802,7 +802,7 @@ document.addEventListener('change', (ev) => {
   cStrings().catch((e) => toast(e.message, true));
 });
 
-const cMarkButtons = (x, i) => `<div class="actions" style="margin:4px 0">${['right', 'wrong'].map((v) => `<button type="button" class="ghost small mark" data-c="mark" data-k="${i}" data-v="${v}" aria-pressed="${x.mark === v}">${v === 'right' ? 'Right' : 'Wrong'}</button>`).join('')}<button type="button" class="ghost small" data-c="similar" data-k="${i}">Find similar</button></div>`;
+const cMarkButtons = (x, i) => `<div class="actions" style="margin:4px 0">${['right', 'wrong'].map((v) => `<button type="button" class="ghost small mark" data-c="mark" data-k="${i}" data-v="${v}" aria-pressed="${x.mark === v}">${v === 'right' ? 'Right' : 'Wrong'}</button>`).join('')}<button type="button" class="ghost small" data-c="similar" data-k="${i}">Find similar</button><button type="button" class="ghost small" data-c="sl-add" data-k="${i}">Shortlist</button></div>`;
 const cStats = (rows) => (rows?.length ? `<b>Your marks by search:</b> ${rows.map((r) => `${esc(r.search)}: ${r.right} right, ${r.wrong} wrong`).join('; ')}` : 'Mark results Right or Wrong to see which searches find good people.');
 
 async function cMark(t) {
@@ -873,8 +873,52 @@ async function cDeep() {
   box.innerHTML = `<div class="small"><p><span class="badge"><b>AI: ${esc({ strong: 'Strong', maybe: 'Maybe', no: 'No' }[r.verdict])}</b></span> ${esc(r.summary)}</p>
     <div class="tablewrap"><table><thead><tr><th>Skill</th><th>Need</th><th>Result</th><th>Proof from the text</th></tr></thead><tbody>${r.skills.map((s) => `<tr><td>${esc(s.skill)}</td><td>${esc(s.need)}</td><td>${word[s.status]}</td><td>${esc(s.evidence)}</td></tr>`).join('')}</tbody></table></div>
     ${items('Gaps', r.gaps)}${items('Ask on the call', r.questions)}
-    ${r.message ? `<label>First message (edit before sending)<textarea id="cb-msg" rows="3">${esc(r.message)}</textarea></label><div class="actions"><button type="button" class="ghost small" data-c="bcopy" data-k="msg">Copy message</button></div>` : ''}</div>`;
+    ${r.message ? `<label>First message (edit before sending)<textarea id="cb-msg" rows="3">${esc(r.message)}</textarea></label><div class="actions"><button type="button" class="ghost small" data-c="bcopy" data-k="msg">Copy message</button></div>` : ''}
+    <label>Candidate name<input id="sl-name" maxlength="200"></label><label>Profile link (optional)<input id="sl-url" maxlength="300"></label><div class="actions" style="margin:6px 0"><button type="button" class="ghost" data-c="sl-deep">Save to shortlist</button></div></div>`;
+  CS.deep = { check: r, job: body.title };
 }
+
+async function cSave(body) {
+  const r = await api('/consultants/shortlist', { method: 'POST', body });
+  toast(r.added ? 'Added to shortlist.' : `Already in shortlist (${r.status}).`);
+}
+
+// Today in the recruiter's own time zone, plus some days.
+const slDay = (add = 0) => { const d = new Date(); d.setDate(d.getDate() + add); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const slOpen = (r) => !['placed', 'rejected'].includes(r.status);
+
+async function cDrawShortlist() {
+  const { rows, statuses } = await api('/consultants/shortlist');
+  CS.sl = rows;
+  const box = $('#cs-body'); if (!box || CS.tab !== 'short') return;
+  const due = rows.filter((r) => slOpen(r) && r.follow_up && r.follow_up <= slDay()).length;
+  const proof = (c) => (c?.skills?.length ? `<details><summary>AI: ${esc(c.verdict)}</summary>${c.skills.map((s) => `<div>${esc(s.skill)}: ${esc(s.status)}${s.evidence ? ` (“${esc(s.evidence)}”)` : ''}</div>`).join('')}</details>` : '');
+  box.innerHTML = rows.length ? `<p><b>${due}</b> follow-up${due === 1 ? '' : 's'} due today or earlier.</p><div class="tablewrap"><table><thead><tr><th>Candidate</th><th>Job</th><th>Status</th><th>Follow up</th><th>Note</th><th></th></tr></thead><tbody>${rows.map((r) => `<tr><td>${r.url ? cLink(r.url, r.name) : esc(r.name)}${slOpen(r) && r.follow_up && r.follow_up <= slDay() ? ' <span class="badge">due</span>' : ''}${proof(r.check_result)}</td><td>${esc(r.job)}</td>
+    <td><select data-sl="status" data-id="${r.id}" aria-label="Status">${statuses.map((s) => `<option${s === r.status ? ' selected' : ''}>${s}</option>`).join('')}</select></td>
+    <td><input type="date" data-sl="follow_up" data-id="${r.id}" value="${esc(r.follow_up || '')}" aria-label="Follow up date"></td>
+    <td><input data-sl="note" data-id="${r.id}" value="${esc(r.note)}" maxlength="1000" aria-label="Note"></td>
+    <td><button type="button" class="ghost small danger" data-c="sl-del" data-id="${r.id}">Remove</button></td></tr>`).join('')}</tbody></table></div>`
+    : '<p class="muted">Nobody yet. Press Shortlist on a search result, or save a Deep check.</p>';
+}
+
+document.addEventListener('change', async (ev) => {
+  const t = ev.target;
+  try {
+    if (t.id === 'cm-deepfile' && t.files[0]) {
+      const form = new FormData(); form.append('file', t.files[0]);
+      $('#cm-deeptext').value = (await api('/consultants/source/resume-text', { method: 'POST', form })).text;
+      $('#cm-deep').innerHTML = '';
+      toast('Resume read. Press Run deep check.');
+    } else if (t.dataset.sl) {
+      const body = { [t.dataset.sl]: t.value };
+      // Marking someone messaged sets a follow-up in two days, unless a later date is already there.
+      const old = CS.sl.find((r) => String(r.id) === t.dataset.id);
+      if (body.status === 'messaged' && !(old?.follow_up > slDay())) body.follow_up = slDay(2);
+      await api('/consultants/shortlist/' + t.dataset.id, { method: 'PATCH', body });
+      if (t.dataset.sl !== 'note') await cDrawShortlist();
+    }
+  } catch (e) { toast(e.message, true); }
+});
 
 async function cBoolCopy(k) {
   const el = $('#cb-' + k); if (!el || !el.value) return;
@@ -1130,6 +1174,9 @@ document.addEventListener('click', (ev) => {
   if (c === 'more') return busy(t, () => cMore());
   if (c === 'similar') return busy(t, () => cMore(CS.found[+t.dataset.k]));
   if (c === 'deep') return busy(t, cDeep);
+  if (c === 'sl-add') { const x = CS.found[+t.dataset.k]; return busy(t, () => cSave({ name: x.title.replace(/\s*\|\s*LinkedIn\s*$/i, ''), url: x.url, job: CS.foundJob })); }
+  if (c === 'sl-deep') return busy(t, () => cSave({ name: $('#sl-name').value, url: $('#sl-url').value.trim(), job: CS.deep.job, check: CS.deep.check }));
+  if (c === 'sl-del') { if (!confirm('Remove from shortlist?')) return; return busy(t, async () => { await api('/consultants/shortlist/' + id, { method: 'DELETE' }); await cDrawShortlist(); }); }
   if (c === 'bcopy') return busy(t, () => cBoolCopy(t.dataset.k));
   if (c === 'page') return busy(t, () => cRunSearch(+t.dataset.p));
   if (c === 'save') return busy(t, async () => {
