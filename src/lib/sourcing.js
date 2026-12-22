@@ -67,6 +67,8 @@ export async function searchGithub(query, token, fetchFn = fetch) {
 // 2. live: short plain queries for Brave. Its operators are experimental, so nested OR groups are never sent to it;
 //    each spelling and combination gets its own query and the results are merged.
 const NOISE = ['recruiter', 'talent acquisition', 'bench sales'];
+// Words most profiles never spell out. Requiring one with AND loses good people, so they only go in one OR group.
+const GENERAL = /^(?:sdlc|stlc|software development life ?cycle|ci ?[\/-]? ?cd|agile(?: methodolog(?:y|ies))?|scrum|kanban|jira|confluence|git|github|(?:communication|interpersonal|analytical|leadership)(?: skills)?|problem[- ]solving|team ?work|documentation|stakeholder management|code reviews?|unit testing|debugging|troubleshooting)$/i;
 const SENIORITY = /^(?:(?:senior|sr\.?|junior|jr\.?|lead(?!\s+gen)|principal|staff(?!ing))\s+)+/i;
 // A JD that hires recruiters must not exclude recruiters.
 const HIRES_RECRUITERS = /recruit|talent acquisition|talent sourc|sourcer|staffing|bench sales/i;
@@ -100,16 +102,24 @@ export function buildStrings({ skills, nice, any, aliases, roles, location } = {
 
   const titles = [...new Set(list(roles, 8).flatMap(cleanTitle).filter(Boolean))].slice(0, 6);
   const recruiting = [...must, ...titles].some((x) => HIRES_RECRUITERS.test(x));
-  const [a, b, c, d] = core;
+  // A general skill that is in the job title (Scrum Master) is the job itself, so it stays required.
+  const general = (g) => g.names.every((n) => GENERAL.test(n) && !titles.some((t) => hasTerm(t, n.toLowerCase())));
+  const specific = core.filter((g) => !general(g));
+  // A JD with only general skills has nothing else to search on.
+  const main = specific.length ? specific : core;
+  const soft = specific.length ? core.filter(general) : [];
+  const [a, b, c, d] = main;
   const places = linkedinPlaces(clean(location, 60));
   const join = (groups) => ({ names: groups.flatMap((g) => g.names), terms: groups.flatMap((g) => g.terms) });
-  const rest = [b, c, d].filter(Boolean);
+  const anySoft = soft.length ? join(soft) : null;
+  const rest = [b, c, d, anySoft].filter(Boolean);
+  const second = b || anySoft;
   const role = titles.length ? { names: [], terms: titles, isTitle: true } : null;
 
   const plans = [
-    ['Tight: top skills', [a, b, c]],
+    ['Tight: top skills', b ? [a, b, c] : [a, anySoft]],
     ['Title + skills', role && [role, a, b]],
-    ['Balanced: main skill + any other', rest.length > 1 && [a, join(rest)]],
+    ['Balanced: main skill + any other', rest.length > 0 && [a, join(rest)]],
     ['Wide: main skill only', [a]],
   ];
   // Every concept gets all its spellings; a skill with several names in one group keeps at least one of each.
@@ -130,8 +140,8 @@ export function buildStrings({ skills, nice, any, aliases, roles, location } = {
   }
 
   // Free LinkedIn accounts accept only a few operators: two concepts, two spellings, no NOT.
-  const short = [a, b].filter(Boolean).map((g) => orGroup(terms(g, 2))).join(' AND ');
-  if (b && !seen.has(short)) strings.push({ label: 'Short: for free LinkedIn', keywords: short, query: `site:www.linkedin.com/in ${[a, b].filter(Boolean).map((g) => orGroup(terms(g, 1))).join(' ')} ${places.length ? phrase(places[0]) : ''}` });
+  const short = [a, second].filter(Boolean).map((g) => orGroup(terms(g, 2))).join(' AND ');
+  if (second && !seen.has(short)) strings.push({ label: 'Short: for free LinkedIn', keywords: short, query: `site:www.linkedin.com/in ${[a, second].filter(Boolean).map((g) => orGroup(terms(g, 1))).join(' ')} ${places.length ? phrase(places[0]) : ''}` });
 
   const city = places[0].split(',')[0];
   const live = [];
@@ -143,14 +153,16 @@ export function buildStrings({ skills, nice, any, aliases, roles, location } = {
     if (fits(q) && !live.some((x) => x.query === q)) live.push({ label, query: q });
   };
   const name = (g) => g?.terms[0];
+  // With only one specific skill, the general ones give the extra queries, one each.
+  const nb = name(b) || anySoft?.terms[0], nc = name(c) || anySoft?.terms[b ? 0 : 1];
   add('Top three', [name(a), name(b), name(c)]);
-  add('Top two', [name(a), name(b)]);
-  add('Main + third', [name(a), name(c)]);
+  add('Top two', [name(a), nb]);
+  add('Main + third', [name(a), nc]);
   add('Title + main skill', [titles[0], name(a)]);
-  add('Other spelling', [a.terms[1], name(b)]);
+  add('Other spelling', [a.terms[1], nb]);
   add('Main + next', [name(a), name(d) || name(good[0])]);
   add('Main skill only', [name(a)]);
-  return { strings, recruiting, place: city, live: live.slice(0, 6), groups: [...core.map((g, i) => ({ ...g, weight: Math.max(2, 6 - i) })), ...good.map((g) => ({ ...g, weight: 1 }))] };
+  return { strings, recruiting, place: city, live: live.slice(0, 6), groups: [...main.map((g, i) => ({ ...g, weight: Math.max(2, 6 - i) })), ...soft.map((g) => ({ ...g, weight: 1 })), ...good.map((g) => ({ ...g, weight: 1 }))] };
 }
 
 const RECRUITER = /recruiter|recruiting|talent acquisition|staffing|sourcer|bench sales/i;

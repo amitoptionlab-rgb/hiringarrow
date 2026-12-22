@@ -86,4 +86,14 @@ check('titles cleaned and split', tt.strings.some((x) => x.keywords.startsWith('
 check('longer spellings of the same word are dropped', tt.strings[0].keywords.startsWith('(java OR j2ee) NOT'), tt.strings[0]);
 const sh = plan.strings.at(-1).keywords;
 check('short string has few operators and no NOT', (sh.match(/\b(AND|OR|NOT)\b/g) || []).length <= 3 && !sh.includes('NOT'), sh);
+const gen = buildStrings({ skills: ['generative ai', 'sdlc', 'ci/cd'], aliases: { 'generative ai': ['genai', 'gen ai'] } });
+check('general skills are one OR group', gen.strings[0].keywords.startsWith('("generative ai" OR genai OR "gen ai") AND (sdlc OR "ci/cd") NOT'), gen.strings);
+check('general skills are never ANDed with each other', gen.strings.every((x) => !/sdlc\)? AND|AND "ci\/cd"/.test(x.keywords)), gen.strings);
+check('short string keeps the either-or', gen.strings.at(-1).keywords.endsWith('AND (sdlc OR "ci/cd")'), gen.strings.at(-1));
+check('live queries still pair each general skill', ['sdlc', 'ci/cd'].every((k) => gen.live.some((x) => x.query.includes(`"${k}"`))), gen.live);
+check('general skills score low', gen.groups.filter((g) => g.weight === 1).length === 2 && gen.groups[0].label === 'generative ai', gen.groups);
+const late = buildStrings({ skills: ['sdlc', 'java', 'spring boot'] });
+check('general skill listed first is not the main skill', late.strings[0].keywords.startsWith('java AND "spring boot" NOT') && late.groups[0].label === 'java', late);
+check('only general skills still search', buildStrings({ skills: ['agile', 'jira'] }).strings[0].keywords.startsWith('agile AND jira'));
+check('a skill in the title stays required', buildStrings({ skills: ['scrum', 'safe'], roles: ['Scrum Master'] }).strings[0].keywords.startsWith('scrum AND safe'));
 process.exit(failed ? 1 : 0);
