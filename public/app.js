@@ -828,7 +828,7 @@ function cDrawPeople() {
   const cards = (rows) => rows.map(([x, i]) => cCard(x, i)).join('');
   const ai = shown.some(([x]) => x.verdict) ? ` · AI: ${['strong', 'maybe', 'no'].map((v) => `${shown.filter(([x]) => x.verdict === v).length} ${v}`).join(', ')}` : '';
   const open = box.querySelector('.cm-hidden')?.open;
-  box.innerHTML = `<p style="margin:10px 0 4px"><b>LinkedIn profiles</b> (${shown.length})${ai}</p>${cards(shown) || '<div class="muted small">No profiles found. Drop a skill or clear the location.</div>'}
+  box.innerHTML = `<p style="margin:10px 0 4px"><b>LinkedIn profiles</b> (${shown.length})${ai}</p>${cards(shown) || `<div class="muted small">${weak.length ? 'No good matches. Check Weak matches below, or drop a skill or clear the location.' : 'No profiles found. Drop a skill or clear the location.'}</div>`}
     ${weak.length ? `<details class="cm-more cm-weak"${weakOpen ? ' open' : ''}><summary>Weak matches: ${weak.length} (AI said no, student or trainee, or no skill seen)</summary>${cards(weak)}</details>` : ''}
     ${hidden.length ? `<details class="cm-more cm-hidden"${open ? ' open' : ''}><summary>Hidden: ${hidden.length} you marked Wrong for this job</summary>${cards(hidden)}</details>` : ''}
     ${CS.srcPage < 9 && !CS.noMore ? '<div class="actions" style="margin:6px 0"><button type="button" class="ghost" data-c="more">Load more profiles</button></div>' : ''}`;
