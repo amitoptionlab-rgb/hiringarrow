@@ -145,6 +145,13 @@ Object.assign(SKILLS, {
   'power platform': [], 'data lakehouse': ['lakehouse'], 'confluence': [], 'visio': [], 'bpmn': [], 'sdlc': [], 'kanban': [],
   'project management': [], 'ecommerce': ['e-commerce'], 'rpa': [], 'uipath': [], 'api testing': [], 'wireframing': [],
 });
+Object.assign(SKILLS, {
+  'agentic ai': ['agentic', 'ai agents', 'multi-agent', 'multi agent'], 'generative ai': ['genai', 'gen ai'],
+  'llm': ['llms', 'large language model', 'large language models'], 'rag': ['retrieval augmented generation', 'retrieval-augmented generation'],
+  'mcp': ['model context protocol'], 'vector database': ['vector databases', 'vector db', 'vector store', 'pinecone', 'pgvector'],
+  'embeddings': ['embedding'], 'semantic search': [], 'langchain': [], 'langgraph': [], 'prompt engineering': [], 'mlops': ['llmops'],
+  'cloud-native': ['cloud native'], 'event-driven': ['event driven'], 'api design': ['api-first', 'api first'],
+});
 const SKILL_ALIAS = new Map(Object.entries(SKILLS).flatMap(([k, al]) => al.map((a) => [a, k])));
 const TITLES = ['business analyst', 'product owner', 'data analyst', 'data scientist', 'data engineer', 'data architect', 'software engineer',
   'java developer', 'python developer', 'full stack developer', 'devops engineer', 'cloud engineer', 'qa engineer', 'project manager',

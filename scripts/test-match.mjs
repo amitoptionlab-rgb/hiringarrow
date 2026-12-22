@@ -51,4 +51,8 @@ check('city without comma, hybrid days, local, domain', b.location?.city === 'Ch
 check('missing details listed', b.ask.includes('rate') && b.ask.includes('visa'), b.ask);
 const pay = (t) => { const r = parseJd(t, d3).rate; return r ? `${r.min}-${r.max}` : ''; };
 check('rate formats', ['$60/hr', '55/hr to 65/hr', '$55 - $65 per hour', '24/7 support'].map(pay).join() === '60-60,55-65,55-65,', ['$60/hr', '55/hr to 65/hr', '$55 - $65 per hour', '24/7 support'].map(pay));
+const v = parseJd('Location: Dearborn, MI. Local only.\nBill rate\nUp to $98/hr\nW2 or H1B transfer only\nRequired: Python.', d3);
+check('W2 or H1B does not mean H1B only', !v.work_auth.length && v.engagement.join() === 'W2' && v.rate.bill, v);
+const outOfTown = scoreCandidate({ skills: ['python'], city: 'Dallas', state: 'TX' }, v, d3, now);
+check('local only caps a far candidate', outOfTown.score <= 30, outOfTown.score);
 process.exit(failed ? 1 : 0);
