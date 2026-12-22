@@ -21,16 +21,19 @@ const gh = await searchGithub('x', '', fake({ items: [{ login: 'abc', html_url: 
 check('only github profile URLs', gh.length === 1, gh);
 check('rate limit message', await searchGithub('x', '', fake({}, false, 403)).then(() => false, (e) => /limit/.test(e.message)));
 const jd = { skills: ['teamcenter', 'substance compliance', 'active workspace', 'bmide', 'java', 'kotlin'], nice: ['rac'], any: [['java', 'kotlin']],
-  aliases: { teamcenter: ['siemens teamcenter', 'tcua'], 'active workspace': ['aws teamcenter'] }, location: 'Dallas, TX' };
+  aliases: { teamcenter: ['siemens teamcenter', 'tcua'], 'active workspace': ['aws teamcenter'] }, roles: ['Sr. Teamcenter Developer', 'PLM Developer'], location: 'Dallas, TX' };
 const plan = buildStrings(jd);
-check('several skill strings', plan.strings.length === 4 && new Set(plan.strings.map((x) => x.query)).size === 4, plan.strings);
-check('every string has the main skill', plan.strings.every((x) => x.keywords.includes('teamcenter')), plan.strings);
-check('inside Brave limits', plan.strings.every((x) => x.query.length <= 400 && x.query.split(/\s+/).length <= 50), plan.strings);
+check('several recruiter strings', plan.strings.length === 4 && new Set(plan.strings.map((x) => x.keywords)).size === 4, plan.strings);
+check('AND between concepts, OR inside, NOT for noise', plan.strings[0].keywords.startsWith('(teamcenter OR "siemens teamcenter" OR tcua) AND "substance compliance" AND ') && plan.strings[0].keywords.includes('NOT (recruiter OR "talent acquisition"'), plan.strings[0]);
+check('title variants without seniority', plan.strings[1].keywords.startsWith('("teamcenter developer" OR "plm developer") AND '), plan.strings[1]);
+check('live queries stay plain', plan.live.length === 6 && plan.live.every((x) => !/\(| OR | AND /.test(x.query)), plan.live);
+check('inside Brave limits', plan.live.every((x) => x.query.length <= 400 && x.query.split(/\s+/).length <= 50), plan.live);
+check('another spelling is searched', plan.live.some((x) => x.query.includes('"siemens teamcenter"')), plan.live);
 check('or group is one requirement', plan.groups.some((g) => g.label === 'java or kotlin'), plan.groups);
-check('one skill still works', buildStrings({ skills: ['java'] }).strings.length === 1);
+check('one skill still works', buildStrings({ skills: ['java'] }).strings.length === 1 && buildStrings({ skills: ['java'] }).live.length === 1);
 check('no skills, no strings', !buildStrings({}).strings.length);
 const long = buildStrings({ skills: Array.from({ length: 6 }, (_, i) => `very long product module name ${i}`), location: 'Dallas, TX' });
-check('long names are trimmed to fit', long.strings.every((x) => x.query.length <= 400), long.strings);
+check('long names stay inside limits', long.live.length && long.live.every((x) => x.query.length <= 400), long.live);
 let calls = 0;
 const pages = async () => ({ ok: true, json: async () => ({ web: { results: calls++ ? [
   { url: 'https://www.linkedin.com/in/best/', title: 'Engineer', description: 'Substance Compliance, Active Workspace' },
@@ -40,6 +43,6 @@ const pages = async () => ({ ok: true, json: async () => ({ web: { results: call
   { url: 'https://www.linkedin.com/in/hr', title: 'Technical Recruiter', description: 'Teamcenter' },
 ] } }) });
 const found = await searchPeople(plan, 'k', { fetchFn: pages, wait: 0 });
-check('merged, ranked, recruiters removed', found.rows.length === 2 && found.rows[0].url.includes('/best') && found.rows[0].matched.length === 3 && found.rows[0].found_by === 4, found.rows);
-check('a failed search is reported', (await searchPeople(plan, 'k', { fetchFn: fake({}, false, 429), wait: 0 })).notes.length === 4);
+check('merged, ranked, recruiters removed', found.rows.length === 2 && found.rows[0].url.includes('/best') && found.rows[0].matched.length === 3 && found.rows[0].found_by === 6, found.rows);
+check('a failed search is reported', (await searchPeople(plan, 'k', { fetchFn: fake({}, false, 429), wait: 0 })).notes.length === 6);
 process.exit(failed ? 1 : 0);

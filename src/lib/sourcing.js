@@ -54,14 +54,21 @@ export async function searchGithub(query, token, fetchFn = fetch) {
   return (d.items || []).filter((x) => /^https:\/\/github\.com\/[\w-]+$/.test(x.html_url || '')).map((x) => ({ url: x.html_url, title: x.login }));
 }
 
-// ---------- skill-wise Boolean strings from a JD ----------
-// Titles differ from company to company, so these strings use skills only. Brave takes at most 400 characters and 50 words.
+// ---------- Boolean strings from a JD ----------
+// Two different things are built from the same skill groups:
+// 1. strings: recruiter Boolean (OR inside a concept, AND between concepts, NOT for noise) for a person to paste.
+// 2. live: short plain queries for Brave. Its operators are experimental, so nested OR groups are never sent to it;
+//    each spelling and combination gets its own query and the results are merged.
+const NOISE = ['recruiter', 'talent acquisition', 'bench sales'];
+const SENIORITY = /^(?:(?:senior|sr\.?|junior|jr\.?|lead|principal|staff)\s+)+/i;
 const fits = (q) => q.length <= 400 && q.split(/\s+/).length <= 50;
+const phrase = (s) => `"${s}"`;
+const orGroup = (terms) => (terms.length > 1 ? `(${terms.map(quote).join(' OR ')})` : quote(terms[0]));
 
-export function buildStrings({ skills, nice, any, aliases, location } = {}) {
+export function buildStrings({ skills, nice, any, aliases, roles, location } = {}) {
   const must = list(skills, 8), extra = list(nice, 4).filter((s) => !must.includes(s));
   const also = aliases && typeof aliases === 'object' ? aliases : {};
-  const spell = (k) => [k, ...list(Object.hasOwn(also, k) ? also[k] : [], 5)];
+  const spell = (k) => [...new Set([k, ...list(Object.hasOwn(also, k) ? also[k] : [], 5)])];
   // "Java or Kotlin" is one requirement. Order is kept: the JD reader puts the most important skill first.
   const used = new Set();
   const group = (s) => {
@@ -71,48 +78,63 @@ export function buildStrings({ skills, nice, any, aliases, location } = {}) {
     return names.length ? { label: names.join(' or '), names, terms: names.flatMap(spell) } : null;
   };
   const core = must.map(group).filter(Boolean), good = extra.map(group).filter(Boolean);
-  if (!core.length) return { strings: [], groups: [] };
+  if (!core.length) return { strings: [], live: [], groups: [] };
 
+  const titles = [...new Set(list(roles, 8).map((t) => t.replace(SENIORITY, '').toLowerCase()).filter(Boolean))].slice(0, 6);
   const [a, b, c, d] = core;
-  const wide = core.slice(1, 4);
+  const places = linkedinPlaces(clean(location, 60));
+  const join = (groups) => ({ names: groups.flatMap((g) => g.names), terms: groups.flatMap((g) => g.terms) });
+  const rest = [b, c, d].filter(Boolean);
+  const role = titles.length ? { names: [], terms: titles, isTitle: true } : null;
+
   const plans = [
-    ['Top skills', [a, b, c]],
-    ['Different third skill', d && [a, b, d]],
-    ['Second angle', (good[0] || d) && c && [a, c, good[0] || d]],
-    ['Wider net', wide.length > 1 && [a, { names: wide.flatMap((g) => g.names), terms: wide.flatMap((g) => g.terms) }]],
+    ['Tight: top skills', [a, b, c]],
+    ['Title + skills', role && [role, a, b]],
+    ['Balanced: main skill + any other', rest.length > 1 && [a, join(rest)]],
+    ['Wide: main skill only', [a]],
   ];
-  const places = linkedinPlaces(clean(location, 60)).map((p) => `"${p}"`);
-  const clause = (g, n) => {
-    const terms = [...new Set(g.names.flatMap((k) => spell(k).slice(0, n)))].map(quote);
-    return terms.length > 1 ? `(${terms.join(' OR ')})` : terms[0];
-  };
-  const write = (groups) => {
-    for (let parts = groups; parts.length; parts = parts.slice(0, -1)) {
-      for (const [n, p] of [[3, places.length], [2, places.length], [2, 1], [1, 1]]) {
-        const where = p > 1 ? `(${places.slice(0, p).join(' OR ')})` : places[0];
-        const q = [...parts.map((g) => clause(g, n)), where].join(' ');
-        if (fits(`site:www.linkedin.com/in ${q}`)) return q;
-      }
-    }
-    return '';
-  };
-  const seen = new Set();
+  // Every concept gets all its spellings; a skill with several names in one group keeps at least one of each.
+  const terms = (g, n) => [...new Set(g.isTitle ? g.terms.slice(0, n + 2) : g.names.flatMap((k) => spell(k).slice(0, n)))];
+  const not = `NOT (${NOISE.map(quote).join(' OR ')})`;
   const strings = [];
-  for (const [label, groups] of plans) {
-    if (!groups) continue;
-    const q = write(groups.filter(Boolean));
-    if (q && !seen.has(q)) { seen.add(q); strings.push({ label, keywords: q, query: `site:www.linkedin.com/in ${q}` }); }
+  const seen = new Set();
+  for (const [label, plan] of plans) {
+    if (!plan) continue;
+    const groups = plan.filter(Boolean);
+    const keywords = `${groups.map((g) => orGroup(terms(g, 4))).join(' AND ')} ${not}`;
+    // Google takes about 32 words and has no AND or NOT keyword.
+    const where = places.length > 1 ? `(${places.slice(0, 2).map(phrase).join(' OR ')})` : phrase(places[0]);
+    const query = `site:www.linkedin.com/in ${groups.map((g) => orGroup(terms(g, 2))).join(' ')} ${where} -recruiter`;
+    if (!seen.has(keywords)) { seen.add(keywords); strings.push({ label, keywords, query }); }
   }
-  return { strings, groups: [...core.map((g, i) => ({ ...g, weight: Math.max(2, 6 - i) })), ...good.map((g) => ({ ...g, weight: 1 }))] };
+
+  const city = places[0].split(',')[0];
+  const live = [];
+  const add = (label, words) => {
+    if (words.some((w) => !w)) return;
+    let parts = words;
+    let q = '';
+    do { q = `site:www.linkedin.com/in ${parts.map(phrase).join(' ')} ${phrase(city)}`; parts = parts.slice(0, -1); } while (!fits(q) && parts.length);
+    if (fits(q) && !live.some((x) => x.query === q)) live.push({ label, query: q });
+  };
+  const name = (g) => g?.terms[0];
+  add('Top three', [name(a), name(b), name(c)]);
+  add('Top two', [name(a), name(b)]);
+  add('Main + third', [name(a), name(c)]);
+  add('Title + main skill', [titles[0], name(a)]);
+  add('Other spelling', [a.terms[1], name(b)]);
+  add('Main + next', [name(a), name(d) || name(good[0])]);
+  add('Main skill only', [name(a)]);
+  return { strings, live: live.slice(0, 6), groups: [...core.map((g, i) => ({ ...g, weight: Math.max(2, 6 - i) })), ...good.map((g) => ({ ...g, weight: 1 }))] };
 }
 
 const RECRUITER = /recruiter|recruiting|talent acquisition|staffing|sourcer/i;
 
-// Runs every string, merges the same person and ranks by the skills visible in the search result text.
-export async function searchPeople({ strings, groups }, key, { fetchFn = fetch, city = '', wait = 1100 } = {}) {
+// Runs every live query, merges the same person and ranks by the skills visible in the search result text.
+export async function searchPeople({ live, groups }, key, { fetchFn = fetch, city = '', wait = 1100 } = {}) {
   const people = new Map(), notes = [];
   const total = groups.reduce((n, g) => n + g.weight, 0);
-  for (const [i, s] of strings.entries()) {
+  for (const [i, s] of live.entries()) {
     // The smaller Brave plans allow one request a second.
     if (i && wait) await new Promise((done) => setTimeout(done, wait));
     let found;

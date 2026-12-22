@@ -1,8 +1,8 @@
 // Optional: an AI model reads the JD, so skills outside the built-in list are found too. parseJd() stays the fallback.
 export const JD_PROMPT = `You read a US IT staffing job requirement, often a forwarded email thread. Newer messages are at the top and override older ones (remote allowed, visa, rate, focus skills).
 Reply with JSON only:
-{"title":"","must":[{"skill":"","also":[""]}],"nice":[{"skill":"","also":[""]}],"any":[["",""]],"mode":"remote|hybrid|onsite|null","min_exp":0,"visa":"any|listed|unknown","visa_list":[],"rate_min":0,"rate_max":0,"rate_flexible":false}
-"must": at most 8 searchable skills, products or modules that decide who is qualified, most important first, as short names a resume would contain (for example "teamcenter", "substance compliance", "active workspace"). No soft skills. "any": groups of \"must\" skill names where the JD says one of them is enough (\"Java or Kotlin\"), else []. "also": other spellings or abbreviations of the same thing. visa_list uses only USC, GC, GC-EAD, H1B, H4-EAD, OPT, CPT, TN. Use 0 or [] when not stated. Never invent.`;
+{"title":"","titles":[""],"must":[{"skill":"","also":[""]}],"nice":[{"skill":"","also":[""]}],"any":[["",""]],"mode":"remote|hybrid|onsite|null","min_exp":0,"visa":"any|listed|unknown","visa_list":[],"rate_min":0,"rate_max":0,"rate_flexible":false}
+"must": at most 8 searchable skills, products or modules that decide who is qualified, most important first, as short names a resume would contain (for example "teamcenter", "substance compliance", "active workspace"). No soft skills. "any": groups of \"must\" skill names where the JD says one of them is enough (\"Java or Kotlin\"), else []. "also": up to 5 other ways a profile would write the same thing (abbreviations, full form, old and new product names, spelling variants); never a different or broader skill. "titles": up to 6 job titles people doing this exact work use on their profiles, without seniority words. visa_list uses only USC, GC, GC-EAD, H1B, H4-EAD, OPT, CPT, TN. Use 0 or [] when not stated. Never invent.`;
 
 // Emails, phone numbers and mail headers are not needed to understand the job.
 export const stripContacts = (text) => String(text || '')
@@ -34,7 +34,9 @@ export function mergeAi(jd, out, dict) {
   const listed = (Array.isArray(out.visa_list) ? out.visa_list : []).filter((a) => AUTH.includes(a));
   const work_auth = out.visa === 'any' ? [] : listed.length ? listed : jd.work_auth;
   const title = clean(out.title);
+  const variants = [...new Set((Array.isArray(out.titles) ? out.titles : []).map(clean).filter((t) => t.length > 2))].slice(0, 6);
   const merged = {
+    title_variants: variants,
     ...jd, must, nice, any, skill_years: {}, mode, work_auth,
     work_auth_excluded: out.visa === 'any' ? [] : jd.work_auth_excluded,
     any_visa: out.visa === 'any',

@@ -251,7 +251,7 @@ consultants.post('/source', sourceLimiter, async (req, res) => {
   const s = buildSourcing(b, SKILLS);
   const plan = buildStrings(b);
   if (!plan.strings.length) bad('Choose at least one skill.');
-  const out = { strings: plan.strings, links: s.links.filter((l) => !l.label.startsWith('LinkedIn')), linkedin: null, github: null, notes: [] };
+  const out = { strings: plan.strings, live: plan.live.map((x) => x.query), links: s.links.filter((l) => !l.label.startsWith('LinkedIn')), linkedin: null, github: null, notes: [] };
   if (await canSeeOthers(req)) {
     await Promise.all([
       config.braveKey && searchPeople(plan, config.braveKey, { city: String(b.location || '').split(',')[0].trim() })

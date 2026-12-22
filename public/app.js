@@ -769,14 +769,14 @@ async function cRunSource() {
   const must = skills.filter((s) => !(m.jd?.nice || []).includes(s));
   const location = ($('#cb-loc')?.value || '').trim();
   $('#cm-source').innerHTML = '<p class="muted small">Searching, this takes a few seconds...</p>';
-  const r = await api('/consultants/source', { method: 'POST', body: { skills: must.length ? must : skills, nice, any: m.jd?.any || [], aliases: m.skill_aliases || {}, location } });
+  const r = await api('/consultants/source', { method: 'POST', body: { skills: must.length ? must : skills, nice, any: m.jd?.any || [], roles: [...(m.jd?.titles || []), ...(m.jd?.title_variants || [])], aliases: m.skill_aliases || {}, location } });
   CS.strings = r.strings;
   const a = (url, text) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
   const strings = r.strings.map((s, i) => `<div style="margin:0 0 10px"><label>${esc(s.label)}<textarea id="cb-${i}" rows="2" readonly>${esc(s.keywords)}</textarea></label><div class="actions" style="margin:4px 0"><button type="button" class="ghost small" data-c="bcopy" data-k="${i}">Copy</button> ${a('https://www.linkedin.com/search/results/people/?keywords=' + encodeURIComponent(s.keywords), 'LinkedIn search')}${s.query.split(/\s+/).length <= 32 ? ' · ' + a('https://www.google.com/search?q=' + encodeURIComponent(s.query), 'Google X-ray') : ''}</div></div>`).join('');
   const people = r.linkedin === null ? '' : `<p style="margin:10px 0 4px"><b>LinkedIn profiles</b> (${r.linkedin.length}, best first)</p>${r.linkedin.map((x) => `<div class="small" style="margin:0 0 10px">${a(x.url, x.title)} <span class="badge">${x.score}% skills seen</span>${x.place ? ' <span class="badge">location seen</span>' : ''}<div>Seen: ${x.matched.map(esc).join(', ') || 'none in the preview text'}</div>${x.missing.length ? `<div class="muted">Ask about: ${x.missing.map(esc).join(', ')}</div>` : ''}${x.snippet ? `<div class="muted">${esc(x.snippet)}</div>` : ''}</div>`).join('') || '<div class="muted small">No profiles found. Untick a skill or clear the location.</div>'}`;
   const github = r.github === null ? '' : `<p style="margin:10px 0 4px"><b>GitHub</b> (${r.github.length})</p>${r.github.map((x) => `<div class="small">${a(x.url, x.title)}</div>`).join('')}`;
   $('#cm-source').innerHTML = `<p class="small">Searching in: <b>${esc(location || 'anywhere in the US')}</b></p>${people}${r.notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('')}
-    <details class="cm-more"${r.linkedin ? '' : ' open'}><summary>Boolean strings used</summary>${strings}</details><div class="actions" style="margin:6px 0">${r.links.map((l) => a(l.url, l.label)).join(' · ')}</div>${github}
+    <details class="cm-more"${r.linkedin ? '' : ' open'}><summary>Boolean strings (copy for LinkedIn, Dice, JobDiva)</summary><p class="muted small">Set the location with that site’s own filter. Start tight; move down if you get too few.</p>${strings}<p class="muted small">Live search ran these:<br>${(r.live || []).map(esc).join('<br>')}</p></details><div class="actions" style="margin:6px 0">${r.links.map((l) => a(l.url, l.label)).join(' · ')}</div>${github}
     <p class="muted small">These are leads from search preview text, not verified matches. Confirm skills, visa, rate and interest on a call.</p>`;
 }
 
