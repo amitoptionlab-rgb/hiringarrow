@@ -759,7 +759,8 @@ function cBoolDraw() {
     <div id="cm-modes"><p class="muted small">Loading skills...</p></div>
     <label>Search location (City, ST)<input id="cb-loc" value="${esc(cJdPlace())}" placeholder="Dallas, TX. Empty = anywhere in the US"></label>
     <div id="cm-strings"></div>
-    <div class="actions" style="margin:10px 0"><button type="button" data-c="source">Find profiles outside</button></div><div id="cm-source"></div></details>`;
+    <div class="actions" style="margin:10px 0"><button type="button" data-c="source">Find profiles outside</button></div><div id="cm-source"></div>
+    <div id="cm-deepbox"><p style="margin:14px 0 4px"><b>Deep check one profile</b></p><p class="muted small">Open a profile, copy its About and Experience (or a resume), and paste it here. The AI checks every skill and shows the proof. The text is not saved.</p><label>Profile text<textarea id="cm-deeptext" rows="6" maxlength="30000"></textarea></label><div class="actions" style="margin:6px 0"><button type="button" class="ghost" data-c="deep">Run deep check</button></div><div id="cm-deep"></div></div></details>`;
   cModes().catch((e) => toast(e.message, true));
 }
 
@@ -797,6 +798,7 @@ async function cStrings() {
 document.addEventListener('change', (ev) => {
   if (!ev.target.closest?.('.smode') && ev.target.id !== 'cb-loc') return;
   if ($('#cm-source')?.innerHTML) $('#cm-source').innerHTML = '<p class="muted small">Your choices changed. Search again to see matching profiles.</p>';
+  if ($('#cm-deep')) $('#cm-deep').innerHTML = '';
   cStrings().catch((e) => toast(e.message, true));
 });
 
@@ -856,6 +858,22 @@ async function cMore(seed) {
   cDrawPeople();
   const n = rows.filter((x) => !x.hidden).length;
   toast(r.notes[0] || (n ? `${n} new profile${n > 1 ? 's' : ''}${seed ? ' added at the top' : ' added at the bottom'}.` : 'No new profiles found.'));
+}
+
+async function cDeep() {
+  const profile = $('#cm-deeptext').value.trim();
+  if (profile.length < 200) throw new Error('Paste more of the profile: the About and Experience sections.');
+  const body = cSourceBody(), box = $('#cm-deep');
+  box.innerHTML = '<p class="muted small">Reading the profile...</p>';
+  let r;
+  try { r = await api('/consultants/source/deep', { method: 'POST', body: { ...body, profile } }); }
+  catch (e) { box.innerHTML = ''; throw e; }
+  const word = { yes: 'Yes', partial: 'Only mentioned', no: 'Not found', unclear: 'No proof' };
+  const items = (title, list) => (list.length ? `<p style="margin:8px 0 2px"><b>${title}</b></p><ul>${list.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
+  box.innerHTML = `<div class="small"><p><span class="badge"><b>AI: ${esc({ strong: 'Strong', maybe: 'Maybe', no: 'No' }[r.verdict])}</b></span> ${esc(r.summary)}</p>
+    <div class="tablewrap"><table><thead><tr><th>Skill</th><th>Need</th><th>Result</th><th>Proof from the text</th></tr></thead><tbody>${r.skills.map((s) => `<tr><td>${esc(s.skill)}</td><td>${esc(s.need)}</td><td>${word[s.status]}</td><td>${esc(s.evidence)}</td></tr>`).join('')}</tbody></table></div>
+    ${items('Gaps', r.gaps)}${items('Ask on the call', r.questions)}
+    ${r.message ? `<label>First message (edit before sending)<textarea id="cb-msg" rows="3">${esc(r.message)}</textarea></label><div class="actions"><button type="button" class="ghost small" data-c="bcopy" data-k="msg">Copy message</button></div>` : ''}</div>`;
 }
 
 async function cBoolCopy(k) {
@@ -1111,6 +1129,7 @@ document.addEventListener('click', (ev) => {
   if (c === 'mark') return busy(t, () => cMark(t));
   if (c === 'more') return busy(t, () => cMore());
   if (c === 'similar') return busy(t, () => cMore(CS.found[+t.dataset.k]));
+  if (c === 'deep') return busy(t, cDeep);
   if (c === 'bcopy') return busy(t, () => cBoolCopy(t.dataset.k));
   if (c === 'page') return busy(t, () => cRunSearch(+t.dataset.p));
   if (c === 'save') return busy(t, async () => {

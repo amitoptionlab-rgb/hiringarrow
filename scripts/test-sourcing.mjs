@@ -1,3 +1,4 @@
+import { deepInput, applyDeep } from '../src/lib/deep.js';
 import { preview, judgeInput, applyVerdicts } from '../src/lib/judge.js';
 import { buildSourcing, buildStrings, followUps, defaultModes, searchPeople, searchLinkedin, searchGithub, personId, headlineOf, learnedQueries, similarQueries, bestFirst } from '../src/lib/sourcing.js';
 let failed = 0;
@@ -118,4 +119,13 @@ check('similar uses headline and seen skills', sim.length === 2 && sim[0].query.
 check('similar works without a headline', similarQueries({}, plan).length === 1);
 check('quotes in a headline cannot break a search', learnedQueries(['a" OR "b'], plan).every((x) => (x.query.match(/"/g) || []).length === 6), learnedQueries(['a" OR "b'], plan));
 check('proven searches run first', bestFirst([{ label: 'x' }, { label: 'y' }], [{ search: 'y', right: 3, wrong: 1 }])[0].label === 'y');
+const profile = 'Built REST services in Java and Spring Boot for a bank. Skills: AWS.';
+const job = { skills: ['java', 'kafka'], anyOne: ['aws', 'azure'] };
+const deep = applyDeep(job, { verdict: 'strong', skills: [{ skill: 'Java', status: 'yes', evidence: 'REST services in Java' }, { skill: 'kafka', status: 'yes', evidence: 'ran Kafka clusters' }, { skill: 'aws', status: 'partial', evidence: 'Skills: AWS' }] }, profile);
+check('deep check keeps quoted proof', deep.skills[0].status === 'yes' && deep.skills[2].status === 'partial', deep);
+check('invented proof is dropped', deep.skills[1].status === 'unclear' && !deep.skills[1].evidence, deep);
+check('no Strong without proof for every Must', deep.verdict === 'maybe', deep);
+check('a skill the AI skipped is shown', deep.skills[3].status === 'unclear', deep);
+check('bad AI reply is safe', applyDeep(job, null, profile).verdict === 'maybe');
+check('job is in the deep input', deepInput(job, profile).includes('Required skills: java, kafka'));
 process.exit(failed ? 1 : 0);

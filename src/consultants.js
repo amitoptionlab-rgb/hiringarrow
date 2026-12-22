@@ -8,6 +8,7 @@ import { config } from './config.js';
 import { askLlm } from './ai.js';
 import { JD_PROMPT, stripContacts, mergeAi } from './lib/jd-ai.js';
 import { JUDGE_PROMPT, judgeInput, applyVerdicts } from './lib/judge.js';
+import { DEEP_PROMPT, deepInput, applyDeep } from './lib/deep.js';
 import { jdKey, cacheGet, cachePut } from './lib/ai-usage.js';
 import { parseResume } from './lib/resume-parse.js';
 
@@ -252,6 +253,25 @@ consultants.post('/strings', async (req, res) => {
   const b = req.body || {};
   if (b.defaults) return res.json({ modes: defaultModes(b) });
   res.json({ strings: buildStrings(b).strings });
+});
+
+// One pasted profile against the job, skill by skill. The text is sent to the AI without emails and phones, and is not saved.
+const deepLimiter = limiter(30, 60 * 60 * 1000, 'Too many deep checks. Try again in an hour.');
+consultants.post('/source/deep', deepLimiter, async (req, res) => {
+  const b = req.body || {};
+  if (!(await canSeeOthers(req))) throw new HttpError(403, 'Deep check needs an approved account.');
+  if (!config.ai.baseUrl) bad('AI is not set up, so Deep check is off.');
+  const profile = stripContacts(b.profile).trim();
+  if (profile.length < 200) bad('Paste more of the profile: the About and Experience sections.');
+  const job = { title: txt(b.title, 80) || '', skills: csv(b.skills, 8, 40), anyOne: csv(b.anyOne, 8, 40), nice: csv(b.nice, 4, 40), minExp: Number(b.min_exp) || null };
+  if (!job.skills.length && !job.anyOne.length) bad('Set at least one skill to Must or Any one.');
+  let reply;
+  try { reply = await askLlm(DEEP_PROMPT, deepInput(job, profile), { tenantId: tid(req), feature: 'deep' }); }
+  catch (e) {
+    console.warn('[deep]', e.message);
+    throw new HttpError(503, /limit|budget/i.test(e.message) ? `Deep check stopped: ${e.message}.` : 'The AI did not answer. Try again.');
+  }
+  res.json(applyDeep(job, reply, profile));
 });
 
 // Right / Wrong on a result. Sending no mark removes it.
