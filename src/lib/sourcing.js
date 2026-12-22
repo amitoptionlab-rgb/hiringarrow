@@ -46,8 +46,9 @@ async function getJson(fetchFn, url, headers) {
   return r.json();
 }
 
-export async function searchLinkedin(query, skills, key, fetchFn = fetch, city = '') {
-  const d = await getJson(fetchFn, 'https://api.search.brave.com/res/v1/web/search?count=20&country=us&q=' + encodeURIComponent(query), { Accept: 'application/json', 'X-Subscription-Token': key });
+// page is Brave's offset: 0 is the first 20 results, 1 the next 20.
+export async function searchLinkedin(query, skills, key, fetchFn = fetch, city = '', page = 0) {
+  const d = await getJson(fetchFn, 'https://api.search.brave.com/res/v1/web/search?count=20&country=us&q=' + encodeURIComponent(query) + (page ? `&offset=${page}` : ''), { Accept: 'application/json', 'X-Subscription-Token': key });
   return (d.web?.results || [])
     .filter((x) => /^https:\/\/(www\.)?linkedin\.com\/in\//i.test(x.url || ''))
     .map((x) => ({ url: x.url, title: strip(x.title), snippet: strip(x.description), matched: matched(`${strip(x.title)} ${strip(x.description)}`, skills),
@@ -85,8 +86,37 @@ const fits = (q) => q.length <= 400 && q.split(/\s+/).length <= 50;
 const phrase = (s) => `"${s}"`;
 const orGroup = (terms) => (terms.length > 1 ? `(${terms.map(quote).join(' OR ')})` : quote(terms[0]));
 
-export function buildStrings({ skills, nice, any, aliases, roles, location } = {}) {
-  const must = list(skills, 8), extra = list(nice, 4).filter((s) => !must.includes(s));
+const titlesOf = (roles) => [...new Set(list(roles, 8).flatMap(cleanTitle).filter(Boolean))].slice(0, 6);
+// A general skill that is in the job title (Scrum Master) is the job itself, not a general one.
+export const isGeneral = (skill, titles) => GENERAL.test(skill) && !titles.some((t) => hasTerm(t, skill.toLowerCase()));
+
+// Starting choice for the Must / Any one / Drop buttons: the first two specific skills are required,
+// the rest share one OR group, good-to-have skills stay out. Skills the JD calls either-or move together.
+export function defaultModes({ skills, nice, any, roles } = {}) {
+  const all = list(skills, 12), optional = new Set(list(nice, 12)), titles = titlesOf(roles);
+  const modes = {};
+  let musts = 0, picked = 0;
+  for (const s of all) {
+    if (modes[s]) continue;
+    const g = (Array.isArray(any) ? any : []).map((x) => list(x, 6)).find((x) => x.includes(s));
+    const names = g ? all.filter((x) => g.includes(x) && !modes[x]) : [s];
+    let mode = 'drop';
+    if (!names.every((n) => optional.has(n)) && picked < 6) {
+      mode = !names.every((n) => isGeneral(n, titles)) && musts < 2 ? 'must' : 'any';
+      if (mode === 'must') musts++;
+      picked += names.length;
+    }
+    names.forEach((n) => { modes[n] = mode; });
+  }
+  // Only general skills: searching needs them, so they stay in the OR group.
+  return modes;
+}
+
+// anyOne is sent when a person chose the buttons: then skills = Must and anyOne = one OR group.
+export function buildStrings({ skills, anyOne, nice, any, aliases, roles, location } = {}) {
+  const manual = Array.isArray(anyOne);
+  const must = list(skills, 8), either = manual ? list(anyOne, 8).filter((s) => !must.includes(s)) : [];
+  const extra = list(nice, 4).filter((s) => !must.includes(s) && !either.includes(s));
   const also = aliases && typeof aliases === 'object' ? aliases : {};
   const spell = (k) => [...new Set([k, ...list(Object.hasOwn(also, k) ? also[k] : [], 5)])];
   // "Java or Kotlin" is one requirement. Order is kept: the JD reader puts the most important skill first.
@@ -98,26 +128,27 @@ export function buildStrings({ skills, nice, any, aliases, roles, location } = {
     return names.length ? { label: names.join(' or '), names, terms: names.flatMap(spell) } : null;
   };
   const core = must.map(group).filter(Boolean), good = extra.map(group).filter(Boolean);
-  if (!core.length) return { strings: [], live: [], groups: [] };
+  if (!core.length && !either.length) return { strings: [], live: [], groups: [] };
 
-  const titles = [...new Set(list(roles, 8).flatMap(cleanTitle).filter(Boolean))].slice(0, 6);
-  const recruiting = [...must, ...titles].some((x) => HIRES_RECRUITERS.test(x));
-  // A general skill that is in the job title (Scrum Master) is the job itself, so it stays required.
-  const general = (g) => g.names.every((n) => GENERAL.test(n) && !titles.some((t) => hasTerm(t, n.toLowerCase())));
+  const titles = titlesOf(roles);
+  const recruiting = [...must, ...either, ...titles].some((x) => HIRES_RECRUITERS.test(x));
+  const general = (g) => g.names.every((n) => isGeneral(n, titles));
+  const join = (groups) => ({ names: groups.flatMap((g) => g.names), terms: groups.flatMap((g) => g.terms) });
+  const oneOf = either.length ? { names: either, terms: either.flatMap(spell), label: either.join(' or ') } : null;
   const specific = core.filter((g) => !general(g));
-  // A JD with only general skills has nothing else to search on.
-  const main = specific.length ? specific : core;
-  const soft = specific.length ? core.filter(general) : [];
+  // Automatic mode keeps general skills out of the AND chain. A person's own choice is kept as it is.
+  const main = manual ? (core.length ? core : [oneOf]) : specific.length ? specific : core;
+  const soft = !manual && specific.length ? core.filter(general) : [];
+  const pool = manual && core.length ? oneOf : null;
   const [a, b, c, d] = main;
   const places = linkedinPlaces(clean(location, 60));
-  const join = (groups) => ({ names: groups.flatMap((g) => g.names), terms: groups.flatMap((g) => g.terms) });
-  const anySoft = soft.length ? join(soft) : null;
+  const anySoft = pool || (soft.length ? join(soft) : null);
   const rest = [b, c, d, anySoft].filter(Boolean);
   const second = b || anySoft;
   const role = titles.length ? { names: [], terms: titles, isTitle: true } : null;
 
   const plans = [
-    ['Tight: top skills', b ? [a, b, c] : [a, anySoft]],
+    ['Tight: top skills', manual ? [...main, pool] : b ? [a, b, c] : [a, anySoft]],
     ['Title + skills', role && [role, a, b]],
     ['Balanced: main skill + any other', rest.length > 0 && [a, join(rest)]],
     ['Wide: main skill only', [a]],
@@ -154,7 +185,7 @@ export function buildStrings({ skills, nice, any, aliases, roles, location } = {
   };
   const name = (g) => g?.terms[0];
   // With only one specific skill, the general ones give the extra queries, one each.
-  const nb = name(b) || anySoft?.terms[0], nc = name(c) || anySoft?.terms[b ? 0 : 1];
+  const nb = name(b) || anySoft?.names[0], nc = name(c) || anySoft?.names[b ? 0 : 1];
   add('Top three', [name(a), name(b), name(c)]);
   add('Top two', [name(a), nb]);
   add('Main + third', [name(a), nc]);
@@ -162,11 +193,45 @@ export function buildStrings({ skills, nice, any, aliases, roles, location } = {
   add('Other spelling', [a.terms[1], nb]);
   add('Main + next', [name(a), name(d) || name(good[0])]);
   add('Main skill only', [name(a)]);
-  return { strings, recruiting, place: city, live: live.slice(0, 6), groups: [...main.map((g, i) => ({ ...g, weight: Math.max(2, 6 - i) })), ...soft.map((g) => ({ ...g, weight: 1 })), ...good.map((g) => ({ ...g, weight: 1 }))] };
+  return { strings, recruiting, place: city, live: live.slice(0, 6), groups: [...main.map((g, i) => ({ ...g, weight: Math.max(2, 6 - i) })), ...soft.map((g) => ({ ...g, weight: 1 })), ...(pool ? [{ ...pool, weight: 2 }] : []), ...good.map((g) => ({ ...g, weight: 1 }))] };
 }
 
 const RECRUITER = /recruiter|recruiting|talent acquisition|staffing|sourcer|bench sales/i;
 const LEARNER = /student|intern\b|trainee|fresher|aspiring|seeking/i;
+
+// The same person under www / country domains, with or without a trailing slash.
+export const personId = (url) => String(url).toLowerCase().split(/[?#]/)[0].replace(/\/\/([a-z]{2,3}\.)?linkedin/, '//linkedin').replace(/\/+$/, '');
+
+// What a person calls themself: the part after the name in "Name - Headline | LinkedIn". Empty when it is no use as a search.
+export function headlineOf(title, recruiting = false) {
+  const h = clean(String(title ?? '').replace(/\s*\|\s*LinkedIn\s*$/i, '').split(/\s+[-–|]\s+/)[1], 60).replace(/\s+(?:at|@)\s.*$/i, '').replace(/\.{2,}|…/g, '').trim().toLowerCase();
+  return h.length > 5 && h.split(' ').length <= 6 && !LEARNER.test(h) && (recruiting || !RECRUITER.test(h)) ? h : '';
+}
+
+const xray = (label, words, place) => ({ label, query: `site:www.linkedin.com/in ${words.map(phrase).join(' ')} ${phrase(place)}` });
+const unique = (queries) => queries.filter((x, i) => queries.findIndex((y) => y.query === x.query) === i && fits(x.query));
+
+// Searches built from the headlines of people this account marked Right for the same job.
+export function learnedQueries(headlines, { groups, place, recruiting = false }, max = 2) {
+  const words = [...new Set(headlines.map((h) => clean(h, 60)).filter((h) => h && !LEARNER.test(h) && (recruiting || !RECRUITER.test(h))))].slice(0, max);
+  return unique(words.map((h) => xray('From your Right marks', [h, groups[0].terms[0]], place)));
+}
+
+// "Find similar": the person's headline and the skills seen on their profile.
+export function similarQueries(seed, { groups, place, recruiting = false }) {
+  const h = headlineOf(seed?.title, recruiting);
+  const seen = groups.filter((g) => list(seed?.matched, 12).includes(clean(g.label)));
+  const skills = (seen.length ? seen : groups).map((g) => g.terms[0]).slice(0, 3);
+  const words = [h && [h, skills[0]], h && skills[1] && [h, skills[1]], skills.length > 1 && skills, h && [h]].filter(Boolean);
+  if (!words.length) words.push([skills[0]]);
+  return unique(words.map((w) => xray('Similar', w, place)));
+}
+
+// Searches that brought right people before run first, so a search limit cuts the weak ones.
+export function bestFirst(queries, stats = []) {
+  const net = new Map(stats.map((r) => [r.search, r.right - r.wrong]));
+  return [...queries].sort((a, b) => (net.get(b.label) || 0) - (net.get(a.label) || 0));
+}
 
 // Second round: what good profiles call themselves, plus spellings the first round did not use.
 export function followUps(rows, { live, groups, place = 'United States', recruiting = false }) {
@@ -174,8 +239,8 @@ export function followUps(rows, { live, groups, place = 'United States', recruit
   // The same place words as the first round ("TX" is searched as "Texas").
   const where = ` "${place}"`;
   const headlines = rows.filter((r) => r.matched.includes(main.label))
-    .map((r) => clean(String(r.title).replace(/\s*\|\s*LinkedIn\s*$/i, '').split(/\s+[-–|]\s+/)[1], 60).replace(/\s+(?:at|@)\s.*$/i, '').replace(/\.{2,}|…/g, '').trim().toLowerCase())
-    .filter((h) => h.length > 5 && h.split(' ').length <= 6 && !LEARNER.test(h) && (recruiting || !RECRUITER.test(h)));
+    .map((r) => headlineOf(r.title, recruiting))
+    .filter(Boolean);
   const words = [...new Set(headlines)].slice(0, 2).map((h) => [h, main.terms[0]]);
   for (const g of groups.slice(0, 3)) for (const t of g.terms.slice(1, 3)) words.push(g === main ? [t] : [main.terms[0], t]);
   const done = new Set(live.map((x) => x.query));
@@ -185,18 +250,20 @@ export function followUps(rows, { live, groups, place = 'United States', recruit
 
 // Runs every live query, merges the same person and ranks by the skills visible in the search result text.
 // When fewer than five people show half the skills, a second round searches again.
-export async function searchPeople({ live, groups, place, recruiting = false }, key, { fetchFn = fetch, city = '', wait = 1100 } = {}) {
+// skip: people already on screen. hide: people marked Wrong, returned separately so the mark can be undone.
+export async function searchPeople({ live, groups, place, recruiting = false }, key, { fetchFn = fetch, city = '', wait = 1100, page = 0, skip = [], hide = [], secondRound = !page } = {}) {
   const people = new Map(), notes = [], ran = [];
+  const skipped = new Set(skip.map(personId)), wrong = new Set(hide.map(personId));
   const total = groups.reduce((n, g) => n + g.weight, 0);
   let limited = false;
   const pause = () => (wait ? new Promise((done) => setTimeout(done, wait)) : null);
   const search = async (query) => {
-    try { return await searchLinkedin(query, [], key, fetchFn, city); }
+    try { return await searchLinkedin(query, [], key, fetchFn, city, page); }
     catch (e) {
       // A limit can be the one-a-second rule (another user searching), so try once more.
       if (!/limit/i.test(e.message)) throw e;
       await pause();
-      return searchLinkedin(query, [], key, fetchFn, city);
+      return searchLinkedin(query, [], key, fetchFn, city, page);
     }
   };
   const run = async (queries) => {
@@ -205,6 +272,7 @@ export async function searchPeople({ live, groups, place, recruiting = false }, 
       // The smaller Brave plans allow one request a second.
       if (ran.length) await pause();
       ran.push(s.query);
+      const via = s.label;
       let found;
       try { found = await search(s.query); } catch (e) {
         limited = /limit/i.test(e.message);
@@ -214,13 +282,14 @@ export async function searchPeople({ live, groups, place, recruiting = false }, 
       }
       for (const x of found) {
         if (!recruiting && RECRUITER.test(x.title)) continue;
-        const id = x.url.toLowerCase().split(/[?#]/)[0].replace('//www.', '//').replace(/\/+$/, '');
+        const id = personId(x.url);
+        if (skipped.has(id)) continue;
         const old = people.get(id);
         if (old) {
-          old.text += ` ${x.title} ${x.snippet}`; old.found_by += 1; old.place ||= x.place;
+          old.text += ` ${x.title} ${x.snippet}`; old.found_by += 1; if (!old.via.includes(via)) old.via.push(via); old.place ||= x.place;
           // Another query often shows another part of the profile; the AI judge reads these too.
           if (x.snippet && x.snippet !== old.snippet && old.more.length < 2 && !old.more.includes(x.snippet)) old.more.push(x.snippet);
-        } else people.set(id, { url: x.url, title: x.title, snippet: x.snippet, more: [], place: x.place, found_by: 1, text: `${x.title} ${x.snippet}` });
+        } else people.set(id, { url: x.url, title: x.title, snippet: x.snippet, more: [], place: x.place, found_by: 1, via: [via], text: `${x.title} ${x.snippet}` });
       }
     }
   };
@@ -229,8 +298,9 @@ export async function searchPeople({ live, groups, place, recruiting = false }, 
     return { ...p, matched: hit.map((g) => g.label), missing: groups.filter((g) => !hit.includes(g)).map((g) => g.label), score: Math.round(hit.reduce((n, g) => n + g.weight, 0) / total * 100) };
   }).sort((x, y) => y.score - x.score || y.found_by - x.found_by || y.place - x.place);
   await run(live);
-  let rows = ranked();
+  const shown = () => ranked().filter((r) => !wrong.has(personId(r.url)));
+  let rows = shown();
   // No second round once the search limit is reached; one odd failure does not stop it.
-  if (!limited && rows.filter((r) => r.score >= 50).length < 5) { await run(followUps(rows, { live, groups, place, recruiting })); rows = ranked(); }
-  return { rows: rows.slice(0, 30), notes, ran };
+  if (secondRound && !limited && rows.filter((r) => r.score >= 50).length < 5) { await run(followUps(rows, { live, groups, place, recruiting })); rows = shown(); }
+  return { rows: rows.slice(0, 30), hidden: ranked().filter((r) => wrong.has(personId(r.url))).slice(0, 30), notes, ran };
 }

@@ -3,17 +3,20 @@ import rateLimit from 'express-rate-limit';
 import { q, tx, HttpError } from './db.js';
 import multer from 'multer';
 import { parseJd, scoreCandidate, hasTerm } from './lib/jd.js';
-import { buildSourcing, buildStrings, searchPeople, searchGithub } from './lib/sourcing.js';
+import { buildSourcing, buildStrings, defaultModes, isGeneral, searchPeople, searchGithub, headlineOf, learnedQueries, similarQueries, bestFirst } from './lib/sourcing.js';
 import { config } from './config.js';
 import { askLlm } from './ai.js';
 import { JD_PROMPT, stripContacts, mergeAi } from './lib/jd-ai.js';
 import { JUDGE_PROMPT, judgeInput, applyVerdicts } from './lib/judge.js';
+import { shortlist } from './shortlist.js';
+import { DEEP_PROMPT, deepInput, applyDeep } from './lib/deep.js';
 import { jdKey, cacheGet, cachePut } from './lib/ai-usage.js';
 import { parseResume } from './lib/resume-parse.js';
 
 // Consultant profiles: add/edit your own, search public ones across tenants.
 // Mounted by api.js AFTER its auth middleware, so req.user = { uid, tid, role } is always set.
 export const consultants = express.Router();
+consultants.use('/shortlist', shortlist);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AUTH = ['USC', 'GC', 'GC-EAD', 'H1B', 'H4-EAD', 'OPT', 'CPT', 'TN', 'Other'];
@@ -247,29 +250,107 @@ consultants.post('/match', searchLimiter, async (req, res) => {
 // ---------- profiles outside our database ----------
 // Live API calls can cost money, so they need an approved account and have a tighter limit.
 const sourceLimiter = limiter(20, 60 * 60 * 1000, 'Too many outside searches. Try again in an hour.');
+// Strings only: no outside search, so it can run on every button click.
+consultants.post('/strings', async (req, res) => {
+  const b = req.body || {};
+  if (b.defaults) return res.json({ modes: defaultModes(b) });
+  res.json({ strings: buildStrings(b).strings });
+});
+
+// One pasted profile against the job, skill by skill. The text is sent to the AI without emails and phones, and is not saved.
+const deepLimiter = limiter(30, 60 * 60 * 1000, 'Too many deep checks. Try again in an hour.');
+consultants.post('/source/deep', deepLimiter, async (req, res) => {
+  const b = req.body || {};
+  if (!(await canSeeOthers(req))) throw new HttpError(403, 'Deep check needs an approved account.');
+  if (!config.ai.baseUrl) bad('AI is not set up, so Deep check is off.');
+  const profile = stripContacts(b.profile).trim();
+  if (profile.length < 200) bad('Paste more of the profile: the About and Experience sections.');
+  const job = { title: txt(b.title, 80) || '', skills: csv(b.skills, 8, 40), anyOne: csv(b.anyOne, 8, 40), nice: csv(b.nice, 4, 40), minExp: Number(b.min_exp) || null };
+  if (!job.skills.length && !job.anyOne.length) bad('Set at least one skill to Must or Any one.');
+  let reply;
+  try { reply = await askLlm(DEEP_PROMPT, deepInput(job, profile), { tenantId: tid(req), feature: 'deep' }); }
+  catch (e) {
+    console.warn('[deep]', e.message);
+    throw new HttpError(503, /limit|budget/i.test(e.message) ? `Deep check stopped: ${e.message}.` : 'The AI did not answer. Try again.');
+  }
+  res.json(applyDeep(job, reply, profile));
+});
+
+// Right / Wrong on a result. Sending no mark removes it.
+consultants.post('/source/feedback', async (req, res) => {
+  const b = req.body || {};
+  const url = txt(b.url, 300);
+  if (!/^https:\/\/(www\.)?linkedin\.com\/in\/[^\s]+$/i.test(url || '')) bad('Not a LinkedIn profile link.');
+  const job = (txt(b.job, 80) || '').toLowerCase();
+  if (!b.mark) await q('DELETE FROM sourcing_feedback WHERE tenant_id = $1 AND url = $2 AND job = $3', [tid(req), url, job]);
+  else {
+    if (!['right', 'wrong'].includes(b.mark)) bad('Mark must be right or wrong.');
+    await q(`INSERT INTO sourcing_feedback (tenant_id, url, job, mark, ai_verdict, via, headline) VALUES ($1, $2, $3, $4, $5, $6, $7)
+      ON CONFLICT (tenant_id, url, job) DO UPDATE SET mark = excluded.mark, ai_verdict = excluded.ai_verdict, via = excluded.via, headline = excluded.headline, at = now()`,
+    [tid(req), url, job, b.mark, ['strong', 'maybe', 'no'].includes(b.verdict) ? b.verdict : null, csv(b.via, 8, 40), headlineOf(txt(b.title, 300), true)]);
+  }
+  res.json({ stats: await feedbackStats(tid(req)) });
+});
+
+// Which live searches bring the right people.
+async function feedbackStats(tenant) {
+  const { rows } = await q(`SELECT v AS search, count(*) FILTER (WHERE mark = 'right')::int AS right, count(*) FILTER (WHERE mark = 'wrong')::int AS wrong
+    FROM sourcing_feedback, unnest(via) AS v WHERE tenant_id = $1 GROUP BY v ORDER BY 2 DESC, 3, 1`, [tenant]);
+  return rows;
+}
+
 consultants.post('/source', sourceLimiter, async (req, res) => {
   const b = req.body || {};
   const s = buildSourcing(b, SKILLS);
   const plan = buildStrings(b);
   if (!plan.strings.length) bad('Choose at least one skill.');
   const out = { strings: plan.strings, live: plan.live.map((x) => x.query), links: s.links.filter((l) => !l.label.startsWith('LinkedIn')), linkedin: null, github: null, notes: [] };
+  // More of the same search (page), or people like one result (similar). Both return only people not on screen yet.
+  const page = Math.min(9, Math.max(0, Math.floor(+b.page || 0)));
+  const similar = b.similar && typeof b.similar === 'object' ? b.similar : null;
+  const extra = !!(page || similar);
   if (await canSeeOthers(req)) {
+    // Marks are extra: a problem with them (migration not run yet) must not stop the search.
+    const job = (txt(b.title, 80) || '').toLowerCase();
+    let marks = [], stats = [];
+    try {
+      ({ rows: marks } = await q('SELECT url, mark, headline FROM sourcing_feedback WHERE tenant_id = $1 AND job = $2 ORDER BY at DESC LIMIT 500', [tid(req), job]));
+      stats = await feedbackStats(tid(req));
+      out.stats = stats;
+    } catch (e) {
+      console.warn('[feedback]', e.message);
+    }
+    // Without a job title, marks from different jobs share one key, so nobody is hidden and nothing is learned.
+    const own = job ? marks : [];
+    const learned = learnedQueries(own.filter((m) => m.mark === 'right').map((m) => m.headline), plan);
+    const live = similar ? similarQueries(similar, plan) : bestFirst([...plan.live, ...learned], stats);
+    const skip = (Array.isArray(b.seen) ? b.seen : []).slice(0, 500).map((u) => String(u).slice(0, 300));
     await Promise.all([
-      config.braveKey && searchPeople(plan, config.braveKey, { city: String(b.location || '').split(',')[0].trim() })
+      config.braveKey && searchPeople({ ...plan, live }, config.braveKey, {
+        city: String(b.location || '').split(',')[0].trim(), page, skip: extra ? skip : [], secondRound: !extra,
+        hide: own.filter((m) => m.mark === 'wrong').map((m) => m.url),
+      })
         .then(async (r) => {
+          const byUrl = new Map(marks.map((m) => [m.url, m.mark]));
+          const mark = ({ more, ...x }) => ({ ...x, mark: byUrl.get(x.url) || null });
           out.linkedin = r.rows; out.live = r.ran; out.notes.push(...r.notes);
-          if (!r.rows.length || !config.ai.baseUrl) { out.linkedin = r.rows.map(({ more, ...x }) => x); return; }
-          const job = { must: csv(b.skills, 8, 40), nice: csv(b.nice, 4, 40), title: txt(b.title, 80), minExp: Number(b.min_exp) || null };
+          out.hidden = r.hidden.map((x) => ({ ...mark(x), mark: 'wrong' }));
+          if (!r.rows.length || !config.ai.baseUrl) { out.linkedin = r.rows.map(mark); return; }
+          const title = txt(b.title, 80);
+          const titles = [title, ...csv(b.roles, 8, 80)].filter(Boolean).map((t) => t.toLowerCase());
+          const must = csv(b.skills, 8, 40), anyOne = csv(b.anyOne, 8, 40);
+          const general = [...must, ...anyOne].filter((s) => isGeneral(s, titles));
+          const judged = { must: must.filter((s) => !general.includes(s)), anyOne: anyOne.filter((s) => !general.includes(s)), general, nice: csv(b.nice, 4, 40), title, minExp: Number(b.min_exp) || null };
           try {
-            const verdicts = await askLlm(JUDGE_PROMPT, judgeInput(job, r.rows), { tenantId: tid(req), feature: 'judge' });
+            const verdicts = await askLlm(JUDGE_PROMPT, judgeInput(judged, r.rows), { tenantId: tid(req), feature: 'judge' });
             out.linkedin = applyVerdicts(r.rows, verdicts);
           } catch (e) {
             console.warn('[judge] AI could not check the profiles:', e.message);
             out.notes.push('AI check did not run, so these are ranked by skill words only.');
           }
-          out.linkedin = out.linkedin.map(({ more, ...x }) => x);
+          out.linkedin = out.linkedin.map(mark);
         }),
-      s.queries.github && searchGithub(s.queries.github, config.githubToken)
+      !extra && s.queries.github && searchGithub(s.queries.github, config.githubToken)
         .then((r) => { out.github = r; }, (e) => { out.notes.push(`github: ${e.message}`); }),
     ]);
     if (!config.braveKey) out.notes.push('LinkedIn results inside the app are off (BRAVE_API_KEY not set). Use the links under each string.');
@@ -344,6 +425,17 @@ const safeName = (n, kind) => {
   const base = String(n || 'resume').replace(/[^\w.\- ]+/g, '_').slice(0, 100) || 'resume';
   return base.toLowerCase().endsWith('.' + kind) ? base : `${base}.${kind}`;
 };
+
+// Text of a resume for Deep check. The file is read in memory and not stored.
+consultants.post('/source/resume-text', resumeLimiter, takeResume, async (req, res) => {
+  if (!req.file) bad('Attach a PDF or DOCX.');
+  const kind = sniff(req.file.buffer) || bad('Only PDF or DOCX files are accepted.');
+  let text;
+  try { text = String((await extractText(kind, req.file.buffer)) || '').replace(/\u0000/g, '').trim().slice(0, 30000); }
+  catch { bad('Could not read this file.'); }
+  if (!text) bad('No text found. It looks like a scanned resume.');
+  res.json({ text });
+});
 
 consultants.post('/:id/resume', resumeLimiter, takeResume, async (req, res) => {
   const id = uuid(req.params.id);
