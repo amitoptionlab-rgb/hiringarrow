@@ -258,16 +258,16 @@ consultants.post('/source', sourceLimiter, async (req, res) => {
       config.braveKey && searchPeople(plan, config.braveKey, { city: String(b.location || '').split(',')[0].trim() })
         .then(async (r) => {
           out.linkedin = r.rows; out.live = r.ran; out.notes.push(...r.notes);
-          if (!r.rows.length || !config.ai.baseUrl) return;
+          if (!r.rows.length || !config.ai.baseUrl) { out.linkedin = r.rows.map(({ more, ...x }) => x); return; }
           const job = { must: csv(b.skills, 8, 40), nice: csv(b.nice, 4, 40), title: txt(b.title, 80), minExp: Number(b.min_exp) || null };
           try {
-            const top = r.rows.slice(0, 20);
-            const verdicts = await askLlm(JUDGE_PROMPT, judgeInput(job, top), { tenantId: tid(req), feature: 'judge' });
-            out.linkedin = [...applyVerdicts(top, verdicts), ...r.rows.slice(20)];
+            const verdicts = await askLlm(JUDGE_PROMPT, judgeInput(job, r.rows), { tenantId: tid(req), feature: 'judge' });
+            out.linkedin = applyVerdicts(r.rows, verdicts);
           } catch (e) {
             console.warn('[judge] AI could not check the profiles:', e.message);
             out.notes.push('AI check did not run, so these are ranked by skill words only.');
           }
+          out.linkedin = out.linkedin.map(({ more, ...x }) => x);
         }),
       s.queries.github && searchGithub(s.queries.github, config.githubToken)
         .then((r) => { out.github = r; }, (e) => { out.notes.push(`github: ${e.message}`); }),

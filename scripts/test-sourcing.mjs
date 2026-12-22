@@ -1,5 +1,5 @@
-import { judgeInput, applyVerdicts } from '../src/lib/judge.js';
-import { buildSourcing, buildStrings, searchPeople, searchLinkedin, searchGithub } from '../src/lib/sourcing.js';
+import { preview, judgeInput, applyVerdicts } from '../src/lib/judge.js';
+import { buildSourcing, buildStrings, followUps, searchPeople, searchLinkedin, searchGithub } from '../src/lib/sourcing.js';
 let failed = 0;
 const check = (name, ok, extra) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '   -> ' + JSON.stringify(extra)}`); if (!ok) failed++; };
 const s = buildSourcing({ titles: ['java developer'], skills: ['java', 'spring boot'], location: 'Dallas' });
@@ -45,7 +45,12 @@ const pages = async () => ({ ok: true, json: async () => ({ web: { results: call
 ] } }) });
 const found = await searchPeople(plan, 'k', { fetchFn: pages, wait: 0 });
 check('merged, ranked, recruiters removed', found.rows.length === 2 && found.rows[0].url.includes('/best') && found.rows[0].matched.length === 3 && found.rows[0].found_by === 9, found.rows);
-check('a failed search is reported', (await searchPeople(plan, 'k', { fetchFn: fake({}, false, 429), wait: 0 })).notes.length === 6);
+const limit = await searchPeople(plan, 'k', { fetchFn: fake({}, false, 429), wait: 0 });
+check('search limit stops with one note', limit.notes.length === 1 && limit.ran.length === 1, limit);
+let onceN = 0;
+const once = async () => (++onceN === 1 ? { ok: false, status: 500 } : pages());
+const odd = await searchPeople(plan, 'k', { fetchFn: once, wait: 0 });
+check('one failed search does not stop the second round', odd.notes.length === 1 && odd.ran.length === 9, odd);
 check('second round runs when few are good', found.ran.length === 9 && found.ran.length === new Set(found.ran).size, found.ran);
 const enough = async () => ({ ok: true, json: async () => ({ web: { results: [1, 2, 3, 4, 5].map((n) => ({ url: `https://www.linkedin.com/in/p${n}`, title: 'Dev', description: 'teamcenter substance compliance active workspace' })) } }) });
 check('no second round when enough are good', (await searchPeople(plan, 'k', { fetchFn: enough, wait: 0 })).ran.length === 6);
@@ -59,4 +64,16 @@ const v = applyVerdicts(rows, { people: [{ id: 1, verdict: 'strong', evidence: '
 check('proven strong first, proven no last', v[0].verdict === 'strong' && v[2].verdict === 'no', v);
 check('made-up proof becomes maybe', v[1].title.startsWith('Sam') && v[1].verdict === 'maybe' && !v[1].evidence, v[1]);
 check('bad AI reply keeps the rows', applyVerdicts(rows, null).length === 3);
+const kept = preview({ title: 'José Núñez - Dev', snippet: 'José, Teamcenter developer 2015 - 2023, call +1 (469) 555-0132' });
+check('years stay, phone and accented name go', kept.includes('2015 - 2023') && !/555|Jos/.test(kept), kept);
+const one = [{ title: 'A - Dev', snippet: 'Teamcenter, substance compliance lead', more: ['Owns BOM migration'], score: 1 }];
+const say = (evidence, verdict = 'strong') => applyVerdicts(one, { people: [{ id: 1, verdict, evidence }] })[0].verdict;
+check('punctuation does not break a quote', say('Teamcenter substance compliance') === 'strong');
+check('one word does not prove strong', say('lead') === 'maybe');
+check('part of a word is no proof', say('center substance compli') === 'maybe');
+check('later snippets are read', say('Owns BOM migration') === 'strong');
+const dirty = await searchPeople(plan, 'k', { fetchFn: fake({ web: { results: [{ url: 'https://www.linkedin.com/in/x', title: 'X - R&amp;D', description: 'it&#x27;s <strong>C&#43;&#43;</strong>' }] } }), wait: 0 });
+check('entities are decoded', dirty.rows[0].title === 'X - R&D' && dirty.rows[0].snippet === "it's C++", dirty.rows);
+const stateOnly = buildStrings({ skills: ['teamcenter'], aliases: { teamcenter: ['tcua'] }, location: 'TX' });
+check('second round searches the same place', followUps([], stateOnly).every((x) => x.query.includes('"Texas"')), followUps([], stateOnly));
 process.exit(failed ? 1 : 0);

@@ -6,15 +6,21 @@ Reply with JSON only: {"people":[{"id":1,"verdict":"strong|maybe|no","evidence":
 "evidence": words copied exactly from that preview, at most 12 words. "why": at most 15 words. "confirm": the one most important thing to ask on a call. Never invent facts.`;
 
 const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
+// Punctuation and spacing differences must not break a real quote; + and # stay for C++ and C#.
+const norm = (s) => ` ${String(s || '').toLowerCase().replace(/[^\p{L}\p{N}+#]+/gu, ' ').trim()} `;
+// Whole words only. "Strong" needs a phrase: one word such as "lead" proves nothing.
+function quoted(evidence, text, verdict) {
+  const e = norm(evidence), words = e.trim().split(' ').filter(Boolean);
+  return words.length >= (verdict === 'strong' ? 3 : 1) && e.trim().length > 3 && norm(text).includes(e);
+}
 const cut = (s, n) => String(s ?? '').trim().slice(0, n);
 
 // The person's name is not needed to judge the work, so it is not sent.
 export function preview(row) {
   const [name = '', ...rest] = String(row.title || '').replace(/\s*\|\s*LinkedIn\s*$/i, '').split(/\s+[-–|]\s+/);
-  let text = `${rest.join(' - ')}. ${row.snippet || ''}`;
-  for (const w of name.split(/\s+/).filter((x) => x.length > 2)) text = text.replace(new RegExp(`\\b${reEsc(w)}\\b`, 'gi'), '');
-  return text.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '').replace(/\+?\d[\d\s().-]{8,}\d/g, '').replace(/\s+/g, ' ').trim();
+  let text = `${rest.join(' - ')}. ${[row.snippet, ...(row.more || [])].filter(Boolean).join(' … ')}`;
+  for (const w of name.split(/\s+/).filter((x) => x.length > 2)) text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}])${reEsc(w)}(?![\\p{L}\\p{N}])`, 'giu'), '');
+  return text.replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '').replace(/\+?\(?\d[\d\s().-]{8,}\d/g, (m) => (m.replace(/\D/g, '').length >= 10 ? '' : m)).replace(/\s+/g, ' ').trim();
 }
 
 export function judgeInput({ must = [], nice = [], title = '', minExp = null }, rows) {
@@ -30,7 +36,7 @@ export function applyVerdicts(rows, out) {
     const p = byId.get(i + 1);
     if (!p || !['strong', 'maybe', 'no'].includes(p.verdict)) return row;
     const evidence = cut(p.evidence, 120);
-    const proven = evidence.length > 3 && norm(preview(row)).includes(norm(evidence));
+    const proven = quoted(evidence, preview(row), p.verdict);
     return { ...row, verdict: proven ? p.verdict : 'maybe', evidence: proven ? evidence : '',
       why: proven || p.verdict === 'maybe' ? cut(p.why, 140) : 'No proof in the preview, check the profile', confirm: cut(p.confirm, 140) };
   }).sort((a, b) => RANK[a.verdict] - RANK[b.verdict] || b.score - a.score);
