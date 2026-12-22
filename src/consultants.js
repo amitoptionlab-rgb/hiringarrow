@@ -219,7 +219,7 @@ consultants.post('/match', searchLimiter, async (req, res) => {
 // Live API calls can cost money, so they need an approved account and have a tighter limit.
 const sourceLimiter = limiter(20, 60 * 60 * 1000, 'Too many outside searches. Try again in an hour.');
 consultants.post('/source', sourceLimiter, async (req, res) => {
-  const s = buildSourcing(req.body || {});
+  const s = buildSourcing(req.body || {}, SKILLS);
   if (!s.skills.length) bad('Choose at least one skill.');
   const out = { links: s.links, linkedin: null, github: null, notes: [] };
   if (await canSeeOthers(req)) {

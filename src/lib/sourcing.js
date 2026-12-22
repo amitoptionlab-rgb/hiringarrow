@@ -9,12 +9,14 @@ const clean = (s, max = 40) => String(s ?? '').replace(/["\r\n]/g, ' ').replace(
 const quote = (s) => (/[^a-z0-9]/i.test(s) ? `"${s}"` : s);
 const list = (v, n) => (Array.isArray(v) ? v : []).map((x) => clean(x)).filter(Boolean).slice(0, n);
 
-export function buildSourcing({ titles, skills, location } = {}) {
+export function buildSourcing({ titles, skills, location } = {}, dict = {}) {
   const t = list(titles, 2), s = list(skills, 4), loc = clean(location, 60);
   const base = [t.length > 1 ? `(${t.map(quote).join(' OR ')})` : t.map(quote).join(''), ...s.map(quote), loc && quote(loc)].filter(Boolean).join(' ');
   const google = (q) => 'https://www.google.com/search?q=' + encodeURIComponent(q);
   // www.linkedin.com/in holds US profiles; other countries are on in., uk., ca. and so on.
-  const role = base.slice(0, loc ? base.length - quote(loc).length : base.length).trim();
+  // People write the same skill differently, so search every spelling.
+  const spellings = (k) => { const v = [k, ...(Object.hasOwn(dict, k.toLowerCase()) ? dict[k.toLowerCase()] : [])].slice(0, 3); return v.length > 1 ? `(${v.map(quote).join(' OR ')})` : quote(k); };
+  const role = [t.length > 1 ? `(${t.map(quote).join(' OR ')})` : t.map(quote).join(''), ...s.map(spellings)].filter(Boolean).join(' ');
   const places = linkedinPlaces(loc).map((p) => `"${p}"`);
   const linkedin = `site:www.linkedin.com/in ${role} ${places.length > 1 ? `(${places.join(' OR ')})` : places[0]}`;
   const lang = s.map((x) => GH_LANG[x.toLowerCase()]).find(Boolean);
