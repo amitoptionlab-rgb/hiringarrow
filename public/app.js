@@ -619,7 +619,7 @@ async function render() {
 window.addEventListener('hashchange', () => { const inEd = ed.dirty && $('#cform'), inJr = jr.dirty && $('#jform'); if ((inEd || inJr) && !confirm('You have unsaved changes. Leave this page anyway?')) { history.replaceState(null, '', inEd ? (ed.id ? '#/campaigns/' + ed.id : '#/campaigns/new') : (jr.id ? '#/automations/' + jr.id : '#/automations/new')); return; } render(); });
 
 // ---------- consultants ----------
-const CS = { tab: 'search', mine: [], page: 1 };
+const CS = { tab: 'match', mine: [], page: 1 };
 const C_AUTH = ['USC', 'GC', 'GC-EAD', 'H1B', 'H4-EAD', 'OPT', 'CPT', 'TN', 'Other'];
 const C_ENG = ['C2C', 'W2', '1099'];
 const cDate = (d) => (d ? String(d).slice(0, 10) : '');
@@ -693,12 +693,14 @@ async function cDrawSearch() {
 }
 
 function cDrawMatch() {
-  $('#cs-body').innerHTML = `<div class="panel"><label>Job description<textarea id="cm-jd" rows="8" maxlength="20000" placeholder="Paste the requirement / JD here"></textarea></label>
+  $('#cs-body').innerHTML = `<div class="panel"><label>Paste the job description, then press Find matches<textarea id="cm-jd" rows="8" maxlength="20000" placeholder="Role, location, must-have skills, experience, visa..."></textarea></label>
+    <div class="actions" style="margin-top:10px"><button type="button" data-c="match">Find matches</button></div>
+    <details class="cm-more"><summary>More filters (location, visa, rate, date)</summary>
     <div style="${cGrid};margin-top:10px">
-    <label>Skills (optional, overrides JD)<input id="cm-skills" placeholder="java, spring boot, aws"></label>
+    <label>Skills (only if you want to change what the JD says)<input id="cm-skills" placeholder="java, spring boot, aws"></label>
     <label>Work authorization<select id="cm-auth"><option value="">Any</option>${C_AUTH.map((a) => `<option>${a}</option>`).join('')}</select></label>
     <div data-loc3 style="grid-column:1/-1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 16px"><label>City<input id="cm-city" placeholder="Los Angeles" maxlength="60"></label><label>State<input id="cm-state" placeholder="TX" maxlength="60"></label><label>ZIP<input id="cm-zip" placeholder="90210" maxlength="10" inputmode="numeric"></label></div><label>Min experience (yrs)<input id="cm-exp" type="number" min="0" max="60"></label><label>Engagement<select id="cm-eng"><option value="">Any</option><option>C2C</option><option>W2</option><option>1099</option></select></label><label>Available by<input id="cm-avail" type="date"></label><label>Max rate ($/hr)<input id="cm-rate" type="number" min="0" max="1000"></label><label>Min skill match %<input id="cm-mm" type="number" min="0" max="100" placeholder="e.g. 50"></label><label>Sort by<select id="cm-sort"><option value="">Best match</option><option value="rate_low">Rate: low to high</option><option value="exp_high">Experience: high to low</option><option value="available_soon">Available soonest</option></select></label></div>
-    <div class="actions" style="margin-top:10px;align-items:center"><label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="cm-onsite" style="width:auto;flex:none;margin:0"> Strict onsite (locals only, needs State)</label><label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="cm-remote" style="width:auto;flex:none;margin:0"> Remote OK only</label><label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="cm-relocate" style="width:auto;flex:none;margin:0"> Relocate OK</label><label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="cm-hasres" style="width:auto;flex:none;margin:0"> Has resume</label><button type="button" data-c="match">Find matches</button></div></div><div id="cm-bool"></div><div id="cm-results"></div>`;
+    <div class="actions" style="margin-top:10px;align-items:center"><label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="cm-onsite" style="width:auto;flex:none;margin:0"> Locals only (needs State)</label><label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="cm-remote" style="width:auto;flex:none;margin:0"> Remote OK only</label><label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="cm-relocate" style="width:auto;flex:none;margin:0"> Relocate OK</label><label style="display:inline-flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="cm-hasres" style="width:auto;flex:none;margin:0"> Has resume</label></div></details></div><div id="cm-results"></div><div id="cm-bool"></div>`;
 }
 
 async function cRunMatch() {
@@ -743,13 +745,15 @@ function cBoolDraw() {
   const used = CS.match?.skills_used || [];
   if (!used.length) { box.innerHTML = ''; return; }
   const area = ([k, l]) => `<label>${l}<textarea id="cb-${k}" rows="2" readonly></textarea></label><div class="actions" style="margin:4px 0 10px"><button type="button" class="ghost small" data-c="bcopy" data-k="${k}">Copy</button></div>`;
-  box.innerHTML = `<div class="panel"><b>Boolean string</b> <span class="muted small">Tick the must-have skills (AND). The rest go into one OR group.</span>
+  box.innerHTML = `<details class="panel cm-out"${CS.match.rows.length ? '' : ' open'}><summary><b>Need more people? Search outside (LinkedIn, GitHub)</b></summary><p class="muted small">Tick only the 2 or 3 skills that matter most.</p>
     <div class="actions" style="margin:8px 0;align-items:center">${used.map((s, i) => `<label style="display:inline-flex;gap:6px;align-items:center;margin:0;white-space:nowrap"><input type="checkbox" class="bmust" data-c="bool" data-s="${esc(s)}"${i < 3 ? ' checked' : ''}> ${esc(s)}</label>`).join('')}</div>
+    <div style="${cGrid}">
     <label>Job titles (optional, comma separated)<input id="cb-titles" value="${esc((CS.match?.titles_found || []).join(', '))}" placeholder="data analyst, analytics consultant"></label>
-    <label>Search location (City, ST)<input id="cb-loc" value="${esc(cJdPlace())}" placeholder="Dallas, TX. Empty = anywhere in the US"></label>
+    <label>Search location (City, ST)<input id="cb-loc" value="${esc(cJdPlace())}" placeholder="Dallas, TX. Empty = anywhere in the US"></label></div>
+    <div class="actions" style="margin:10px 0"><button type="button" data-c="source">Find profiles outside</button></div><div id="cm-source"></div>
+    <details class="cm-more"><summary>Boolean strings to copy into LinkedIn</summary>
     <div class="actions" style="margin:8px 0"><button type="button" class="ghost small" data-c="bool">Rebuild</button></div>
-    ${[['short', 'Short (free LinkedIn search: must-have skills only)'], ['full', 'Full (Recruiter / Sales Navigator)'], ['xray', 'Google X-ray']].map(area).join('')}
-    <div class="actions" style="margin:8px 0"><button type="button" data-c="source">Find profiles outside (ticked skills)</button></div><div id="cm-source"></div></div>`;
+    ${[['short', 'Short (free LinkedIn search: must-have skills only)'], ['full', 'Full (Recruiter / Sales Navigator)'], ['xray', 'Google X-ray']].map(area).join('')}</details></details>`;
   cBoolBuild();
 }
 
@@ -825,7 +829,7 @@ function cDrawMine() {
   $('#cs-body').innerHTML = CS.mine.length ? `<div class="panel"><div class="actions" style="padding:12px 12px 0"><button type="button" id="hl-btn" data-c="hotlist" disabled>Send hotlist</button> <span class="muted small" id="hl-n">Select consultants to include</span></div><div class="tablewrap"><table><thead><tr><th></th><th>Consultant</th><th>Skills</th><th>Status</th><th>Visibility</th><th>Resume</th><th></th></tr></thead><tbody>
     ${CS.mine.map((x) => `<tr><td><input type="checkbox" class="hsel" data-c="hsel" data-id="${x.id}" aria-label="Select for hotlist"></td><td><b>${esc(x.full_name)}</b><br><span class="muted small">${esc(x.title)}</span></td><td>${cChips(x.skills)}</td><td>${esc(x.status)}</td><td>${esc(x.visibility)}</td><td>${x.has_file ? 'Yes' : (x.has_resume ? 'Text only' : '–')}</td>
     <td><div class="actions"><button type="button" class="ghost small" data-c="edit" data-id="${x.id}">Edit</button><button type="button" class="ghost small" data-c="del" data-id="${x.id}">Delete</button></div></td></tr>`).join('')}</tbody></table></div></div>`
-    : '<div class="panel"><p>No consultants yet. Click "Add consultant", save, and then upload a resume.</p></div>';
+    : '<div class="panel"><h3 style="margin-top:0">Start by adding your resumes</h3><p class="muted">Upload PDF or DOCX files and a private profile is made for each one. Then paste a job description in JD match.</p><div class="actions"><button type="button" data-c="bulk">Upload resumes</button><button type="button" class="ghost" data-c="new">Add one by hand</button></div></div>';
 }
 
 function cHotIds() { return [...document.querySelectorAll('.hsel:checked')].map((b) => b.dataset.id); }
