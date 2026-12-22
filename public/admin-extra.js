@@ -53,10 +53,10 @@
   }
 
   // ---- tabs ----
-  const views = { alerts: $('#v-alerts'), audit: $('#v-audit'), trends: $('#v-trends') };
+  const views = { alerts: $('#v-alerts'), audit: $('#v-audit'), trends: $('#v-trends'), ai: $('#v-ai') };
   const accEls = () => ['.bar', '.wrap', '.pager'].map($);
   let tab = 'accounts';
-  const loaders = { alerts: () => loadAlerts(), audit: () => { au.offset = 0; return loadAudit(); }, trends: () => loadTrends() };
+  const loaders = { alerts: () => loadAlerts(), audit: () => { au.offset = 0; return loadAudit(); }, trends: () => loadTrends(), ai: () => loadAi() };
   function show(t) {
     tab = t;
     accEls().forEach((e) => { if (e) e.hidden = t !== 'accounts'; });
@@ -122,6 +122,18 @@
     const a = h('a', { href: url, download: 'audit-' + new Date().toISOString().slice(0, 10) + '.csv' });
     document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
     toast('Exported ' + total + ' rows' + (total >= MAX ? ' (cap 5000)' : ''));
+  }
+
+  // ---- AI cost ----
+  async function loadAi() {
+    const d = await api('/ai-usage');
+    const usd = (n) => '$' + Number(n).toFixed(4);
+    $('#ai-box').replaceChildren(
+      h('p', {}, `Today: ${d.today.calls} calls (${d.today.failed} failed), ${usd(d.today.cost)}`),
+      h('p', {}, `This month: ${d.month.calls} calls, ${usd(d.month.cost)} of $${d.budget} budget`),
+      h('p', {}, `Daily limit per company: ${d.daily_limit} calls`),
+      tbl(['Company (this month)', 'Calls', 'Input tokens', 'Output tokens', 'Cost'],
+        d.top.map((r) => h('tr', {}, [r.name, r.calls, r.input, r.output, usd(r.cost)].map((v) => h('td', {}, v))))));
   }
 
   // ---- trends ----

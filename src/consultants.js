@@ -7,6 +7,7 @@ import { buildSourcing, searchLinkedin, searchGithub } from './lib/sourcing.js';
 import { config } from './config.js';
 import { askLlm } from './ai.js';
 import { JD_PROMPT, stripContacts, mergeAi } from './lib/jd-ai.js';
+import { jdKey, cacheGet, cachePut } from './lib/ai-usage.js';
 import { parseResume } from './lib/resume-parse.js';
 
 // Consultant profiles: add/edit your own, search public ones across tenants.
@@ -175,9 +176,18 @@ consultants.post('/match', searchLimiter, async (req, res) => {
   let readBy = config.ai.baseUrl ? 'rules' : 'rules-no-ai';
   if (raw && config.ai.baseUrl) {
     try {
-      const ai = mergeAi(jd, await askLlm(JD_PROMPT, stripContacts(raw)), SKILLS);
-      if (ai) { ({ jd, dict } = ai); readBy = 'ai'; }
-    } catch (e) { console.warn('[jd] AI could not read the JD, using rules:', e.message); }
+      const text = stripContacts(raw), key = jdKey(config.ai.model, JD_PROMPT, text);
+      const saved = await cacheGet(tid(req), key);
+      const out = saved || await askLlm(JD_PROMPT, text, { tenantId: tid(req), feature: 'jd' });
+      const ai = mergeAi(jd, out, SKILLS);
+      if (ai) {
+        ({ jd, dict } = ai); readBy = 'ai';
+        if (!saved) await cachePut(tid(req), key, out).catch((e) => console.warn('[jd] not cached:', e.message));
+      }
+    } catch (e) {
+      if (e.reason) readBy = `rules-${e.reason}`;
+      console.warn('[jd] AI could not read the JD, using rules:', e.message);
+    }
   }
   jd.read_by = readBy;
   const typed = csv(b.skills, 30, 40);

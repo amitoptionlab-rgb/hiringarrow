@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { q } from './db.js';
 import { auditAdmin } from './lib/audit.js';
 import { insights } from './admin-insights.js';
+import { report } from './lib/ai-usage.js';
 
 // Operator-only endpoints. Send header: x-admin-key: <ADMIN_KEY>
 export const admin = express.Router();
@@ -16,6 +17,8 @@ admin.use((req, res, next) => {
 
 admin.use(auditAdmin());
 admin.use(insights);
+
+admin.get('/ai-usage', async (req, res) => res.json(await report()));
 
 admin.get('/tenants', async (req, res) => {
   const { rows } = await q(
