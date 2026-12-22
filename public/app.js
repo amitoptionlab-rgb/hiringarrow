@@ -755,28 +755,74 @@ function cBoolDraw() {
   const used = CS.match?.skills_used || [];
   if (!used.length) { box.innerHTML = ''; return; }
   const area = ([k, l]) => `<label>${l}<textarea id="cb-${k}" rows="2" readonly></textarea></label><div class="actions" style="margin:4px 0 10px"><button type="button" class="ghost small" data-c="bcopy" data-k="${k}">Copy</button></div>`;
-  box.innerHTML = `<details class="panel cm-out"${CS.match.rows.length ? '' : ' open'}><summary><b>Need more people? Search outside (LinkedIn, GitHub)</b></summary><p class="muted small">Skills are in order of importance. Untick the ones that do not decide who is qualified.</p>
-    <div class="actions" style="margin:8px 0;align-items:center">${used.map((s, i) => `<label style="display:inline-flex;gap:6px;align-items:center;margin:0;white-space:nowrap"><input type="checkbox" class="bmust" data-s="${esc(s)}"${i < 6 ? ' checked' : ''}> ${esc(s)}</label>`).join('')}</div>
+  box.innerHTML = `<details class="panel cm-out"${CS.match.rows.length ? '' : ' open'}><summary><b>Need more people? Search outside (LinkedIn, GitHub)</b></summary><p class="muted small"><b>Must</b>: every profile needs it. <b>Any one</b>: one skill from this set is enough. <b>Drop</b>: not searched.</p>
+    <div id="cm-modes"><p class="muted small">Loading skills...</p></div>
     <label>Search location (City, ST)<input id="cb-loc" value="${esc(cJdPlace())}" placeholder="Dallas, TX. Empty = anywhere in the US"></label>
+    <div id="cm-strings"></div>
     <div class="actions" style="margin:10px 0"><button type="button" data-c="source">Find profiles outside</button></div><div id="cm-source"></div></details>`;
+  cModes().catch((e) => toast(e.message, true));
+}
+
+const cRoles = (jd) => [...(jd?.titles || []), ...(jd?.title_variants || [])];
+
+async function cModes() {
+  const m = CS.match;
+  const { modes } = await api('/consultants/strings', { method: 'POST', body: { defaults: true, skills: m.skills_used, nice: m.jd?.nice || [], any: m.jd?.any || [], roles: cRoles(m.jd) } });
+  if (CS.match !== m || !$('#cm-modes')) return;
+  $('#cm-modes').innerHTML = m.skills_used.map((s, i) => `<fieldset class="smode" data-s="${esc(s)}"><legend>${esc(s)}</legend>${[['must', 'Must'], ['any', 'Any one'], ['drop', 'Drop']].map(([v, l]) => `<label><input type="radio" name="sm-${i}" value="${v}"${(modes[s] || 'drop') === v ? ' checked' : ''}><span>${l}</span></label>`).join('')}</fieldset>`).join('');
+  await cStrings();
+}
+
+function cSourceBody() {
+  const m = CS.match || {};
+  const pick = (v) => [...document.querySelectorAll('.smode')].filter((f) => f.querySelector('input:checked')?.value === v).map((f) => f.dataset.s);
+  const used = m.skills_used || [];
+  return { skills: pick('must'), anyOne: pick('any'), nice: (m.jd?.nice || []).filter((s) => !used.includes(s)), any: m.jd?.any || [], roles: cRoles(m.jd), aliases: m.skill_aliases || {}, title: m.jd?.titles?.[0] || '', min_exp: m.jd?.min_exp || null, location: ($('#cb-loc')?.value || '').trim() };
+}
+
+const cLink = (url, text) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
+
+// Redraws the Boolean strings after every change. Free: nothing is searched outside.
+let cStringsSeq = 0;
+async function cStrings() {
+  const seq = ++cStringsSeq, box = $('#cm-strings'); if (!box) return;
+  const body = cSourceBody();
+  if (!body.skills.length && !body.anyOne.length) { box.innerHTML = '<p class="muted small">Set at least one skill to Must or Any one.</p>'; return; }
+  const { strings } = await api('/consultants/strings', { method: 'POST', body });
+  if (seq !== cStringsSeq) return;
+  const open = box.querySelector('details')?.open ?? true;
+  box.innerHTML = `<details class="cm-more"${open ? ' open' : ''}><summary>Boolean strings (copy for LinkedIn, Dice, JobDiva)</summary><p class="muted small">Set the location with that site’s own filter. Start tight; move down if you get too few.</p>${strings.map((s, i) => `<div style="margin:0 0 10px"><label>${esc(s.label)}<textarea id="cb-${i}" rows="2" readonly>${esc(s.keywords)}</textarea></label><div class="actions" style="margin:4px 0"><button type="button" class="ghost small" data-c="bcopy" data-k="${i}">Copy</button> ${cLink('https://www.linkedin.com/search/results/people/?keywords=' + encodeURIComponent(s.keywords), 'LinkedIn search')}${s.query.split(/\s+/).length <= 32 ? ' · ' + cLink('https://www.google.com/search?q=' + encodeURIComponent(s.query), 'Google X-ray') : ''}</div></div>`).join('')}</details>`;
+}
+
+document.addEventListener('change', (ev) => {
+  if (!ev.target.closest?.('.smode') && ev.target.id !== 'cb-loc') return;
+  if ($('#cm-source')?.innerHTML) $('#cm-source').innerHTML = '<p class="muted small">Your choices changed. Search again to see matching profiles.</p>';
+  cStrings().catch((e) => toast(e.message, true));
+});
+
+const cMarkButtons = (x, i) => `<div class="actions" style="margin:4px 0">${['right', 'wrong'].map((v) => `<button type="button" class="ghost small mark" data-c="mark" data-k="${i}" data-v="${v}" aria-pressed="${x.mark === v}">${v === 'right' ? 'Right' : 'Wrong'}</button>`).join('')}</div>`;
+const cStats = (rows) => (rows?.length ? `<b>Your marks by search:</b> ${rows.map((r) => `${esc(r.search)}: ${r.right} right, ${r.wrong} wrong`).join('; ')}` : 'Mark results Right or Wrong to see which searches find good people.');
+
+async function cMark(t) {
+  const x = CS.found?.[+t.dataset.k]; if (!x) return;
+  const mark = x.mark === t.dataset.v ? null : t.dataset.v;
+  const { stats } = await api('/consultants/source/feedback', { method: 'POST', body: { url: x.url, job: CS.foundJob, mark, verdict: x.verdict, via: x.via } });
+  x.mark = mark;
+  t.parentElement.querySelectorAll('.mark').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === mark)));
+  if ($('#cm-stats')) $('#cm-stats').innerHTML = cStats(stats);
 }
 
 async function cRunSource() {
-  const m = CS.match || {};
-  const skills = [...document.querySelectorAll('.bmust:checked')].map((b) => b.dataset.s);
-  if (!skills.length) throw new Error('Tick at least one skill.');
-  const nice = (m.jd?.nice || []).filter((s) => !skills.includes(s));
-  const must = skills.filter((s) => !(m.jd?.nice || []).includes(s));
-  const location = ($('#cb-loc')?.value || '').trim();
+  const body = cSourceBody();
+  if (!body.skills.length && !body.anyOne.length) throw new Error('Set at least one skill to Must or Any one.');
   $('#cm-source').innerHTML = '<p class="muted small">Searching and checking profiles, this can take up to a minute...</p>';
-  const r = await api('/consultants/source', { method: 'POST', body: { skills: must.length ? must : skills, nice, any: m.jd?.any || [], roles: [...(m.jd?.titles || []), ...(m.jd?.title_variants || [])], aliases: m.skill_aliases || {}, title: m.jd?.titles?.[0] || '', min_exp: m.jd?.min_exp || null, location } });
-  CS.strings = r.strings;
-  const a = (url, text) => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(text)}</a>`;
-  const strings = r.strings.map((s, i) => `<div style="margin:0 0 10px"><label>${esc(s.label)}<textarea id="cb-${i}" rows="2" readonly>${esc(s.keywords)}</textarea></label><div class="actions" style="margin:4px 0"><button type="button" class="ghost small" data-c="bcopy" data-k="${i}">Copy</button> ${a('https://www.linkedin.com/search/results/people/?keywords=' + encodeURIComponent(s.keywords), 'LinkedIn search')}${s.query.split(/\s+/).length <= 32 ? ' · ' + a('https://www.google.com/search?q=' + encodeURIComponent(s.query), 'Google X-ray') : ''}</div></div>`).join('');
-  const people = r.linkedin === null ? '' : `<p style="margin:10px 0 4px"><b>LinkedIn profiles</b> (${r.linkedin.length}, best first)${r.linkedin.some((x) => x.verdict) ? ` · AI: ${['strong', 'maybe', 'no'].map((v) => `${r.linkedin.filter((x) => x.verdict === v).length} ${v}`).join(', ')}` : ''}</p>${r.linkedin.map((x) => `<div class="small" style="margin:0 0 10px">${a(x.url, x.title)} ${x.verdict ? `<span class="badge"><b>AI: ${esc({ strong: 'Strong', maybe: 'Maybe', no: 'No' }[x.verdict])}</b></span> ` : ''}<span class="badge">${x.score}% skills seen</span>${x.place ? ' <span class="badge">location seen</span>' : ''}${x.why ? `<div>${esc(x.why)}${x.evidence ? ` <span class="muted">(preview says: “${esc(x.evidence)}”)</span>` : ''}</div>` : ''}${x.confirm ? `<div>Confirm on call: ${esc(x.confirm)}</div>` : ''}<div>Seen: ${x.matched.map(esc).join(', ') || 'none in the preview text'}</div>${x.missing.length ? `<div class="muted">Ask about: ${x.missing.map(esc).join(', ')}</div>` : ''}${x.snippet ? `<div class="muted">${esc(x.snippet)}</div>` : ''}</div>`).join('') || '<div class="muted small">No profiles found. Untick a skill or clear the location.</div>'}`;
+  const r = await api('/consultants/source', { method: 'POST', body });
+  const a = cLink;
+  CS.found = r.linkedin || []; CS.foundJob = body.title;
+  const people = r.linkedin === null ? '' : `<p style="margin:10px 0 4px"><b>LinkedIn profiles</b> (${r.linkedin.length}, best first)${r.linkedin.some((x) => x.verdict) ? ` · AI: ${['strong', 'maybe', 'no'].map((v) => `${r.linkedin.filter((x) => x.verdict === v).length} ${v}`).join(', ')}` : ''}</p>${r.linkedin.map((x, i) => `<div class="small" style="margin:0 0 10px">${a(x.url, x.title)} ${x.verdict ? `<span class="badge"><b>AI: ${esc({ strong: 'Strong', maybe: 'Maybe', no: 'No' }[x.verdict])}</b></span> ` : ''}<span class="badge">${x.score}% skills seen</span>${x.place ? ' <span class="badge">location seen</span>' : ''}${x.why ? `<div>${esc(x.why)}${x.evidence ? ` <span class="muted">(preview says: “${esc(x.evidence)}”)</span>` : ''}</div>` : ''}${x.confirm ? `<div>Confirm on call: ${esc(x.confirm)}</div>` : ''}<div>Seen: ${x.matched.map(esc).join(', ') || 'none in the preview text'}</div>${x.missing.length ? `<div class="muted">Ask about: ${x.missing.map(esc).join(', ')}</div>` : ''}${x.snippet ? `<div class="muted">${esc(x.snippet)}</div>` : ''}${cMarkButtons(x, i)}</div>`).join('') || '<div class="muted small">No profiles found. Drop a skill or clear the location.</div>'}`;
   const github = r.github === null ? '' : `<p style="margin:10px 0 4px"><b>GitHub</b> (${r.github.length})</p>${r.github.map((x) => `<div class="small">${a(x.url, x.title)}</div>`).join('')}`;
-  $('#cm-source').innerHTML = `<p class="small">Searching in: <b>${esc(location || 'anywhere in the US')}</b></p>${people}${r.notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('')}
-    <details class="cm-more"${r.linkedin ? '' : ' open'}><summary>Boolean strings (copy for LinkedIn, Dice, JobDiva)</summary><p class="muted small">Set the location with that site’s own filter. Start tight; move down if you get too few.</p>${strings}<p class="muted small">Live search ran these:<br>${(r.live || []).map(esc).join('<br>')}</p></details><div class="actions" style="margin:6px 0">${r.links.map((l) => a(l.url, l.label)).join(' · ')}</div>${github}
+  $('#cm-source').innerHTML = `<p class="small">Searching in: <b>${esc(body.location || 'anywhere in the US')}</b></p>${r.stats ? `<p class="muted small" id="cm-stats">${cStats(r.stats)}</p>` : ''}${people}${r.notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('')}
+    ${r.live?.length ? `<details class="cm-more"><summary>Live searches that ran</summary><p class="muted small">${r.live.map(esc).join('<br>')}</p></details>` : ''}<div class="actions" style="margin:6px 0">${r.links.map((l) => a(l.url, l.label)).join(' · ')}</div>${github}
     <p class="muted small">These are leads from search preview text, not verified matches. Confirm skills, visa, rate and interest on a call.</p>`;
 }
 
@@ -1030,6 +1076,7 @@ document.addEventListener('click', (ev) => {
   if (c === 'search') return busy(t, () => cRunSearch(1));
   if (c === 'match') return busy(t, cRunMatch);
   if (c === 'source') return busy(t, cRunSource);
+  if (c === 'mark') return busy(t, () => cMark(t));
   if (c === 'bcopy') return busy(t, () => cBoolCopy(t.dataset.k));
   if (c === 'page') return busy(t, () => cRunSearch(+t.dataset.p));
   if (c === 'save') return busy(t, async () => {

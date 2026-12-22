@@ -85,8 +85,37 @@ const fits = (q) => q.length <= 400 && q.split(/\s+/).length <= 50;
 const phrase = (s) => `"${s}"`;
 const orGroup = (terms) => (terms.length > 1 ? `(${terms.map(quote).join(' OR ')})` : quote(terms[0]));
 
-export function buildStrings({ skills, nice, any, aliases, roles, location } = {}) {
-  const must = list(skills, 8), extra = list(nice, 4).filter((s) => !must.includes(s));
+const titlesOf = (roles) => [...new Set(list(roles, 8).flatMap(cleanTitle).filter(Boolean))].slice(0, 6);
+// A general skill that is in the job title (Scrum Master) is the job itself, not a general one.
+export const isGeneral = (skill, titles) => GENERAL.test(skill) && !titles.some((t) => hasTerm(t, skill.toLowerCase()));
+
+// Starting choice for the Must / Any one / Drop buttons: the first two specific skills are required,
+// the rest share one OR group, good-to-have skills stay out. Skills the JD calls either-or move together.
+export function defaultModes({ skills, nice, any, roles } = {}) {
+  const all = list(skills, 12), optional = new Set(list(nice, 12)), titles = titlesOf(roles);
+  const modes = {};
+  let musts = 0, picked = 0;
+  for (const s of all) {
+    if (modes[s]) continue;
+    const g = (Array.isArray(any) ? any : []).map((x) => list(x, 6)).find((x) => x.includes(s));
+    const names = g ? all.filter((x) => g.includes(x) && !modes[x]) : [s];
+    let mode = 'drop';
+    if (!names.every((n) => optional.has(n)) && picked < 6) {
+      mode = !names.every((n) => isGeneral(n, titles)) && musts < 2 ? 'must' : 'any';
+      if (mode === 'must') musts++;
+      picked += names.length;
+    }
+    names.forEach((n) => { modes[n] = mode; });
+  }
+  // Only general skills: searching needs them, so they stay in the OR group.
+  return modes;
+}
+
+// anyOne is sent when a person chose the buttons: then skills = Must and anyOne = one OR group.
+export function buildStrings({ skills, anyOne, nice, any, aliases, roles, location } = {}) {
+  const manual = Array.isArray(anyOne);
+  const must = list(skills, 8), either = manual ? list(anyOne, 8).filter((s) => !must.includes(s)) : [];
+  const extra = list(nice, 4).filter((s) => !must.includes(s) && !either.includes(s));
   const also = aliases && typeof aliases === 'object' ? aliases : {};
   const spell = (k) => [...new Set([k, ...list(Object.hasOwn(also, k) ? also[k] : [], 5)])];
   // "Java or Kotlin" is one requirement. Order is kept: the JD reader puts the most important skill first.
@@ -98,26 +127,27 @@ export function buildStrings({ skills, nice, any, aliases, roles, location } = {
     return names.length ? { label: names.join(' or '), names, terms: names.flatMap(spell) } : null;
   };
   const core = must.map(group).filter(Boolean), good = extra.map(group).filter(Boolean);
-  if (!core.length) return { strings: [], live: [], groups: [] };
+  if (!core.length && !either.length) return { strings: [], live: [], groups: [] };
 
-  const titles = [...new Set(list(roles, 8).flatMap(cleanTitle).filter(Boolean))].slice(0, 6);
-  const recruiting = [...must, ...titles].some((x) => HIRES_RECRUITERS.test(x));
-  // A general skill that is in the job title (Scrum Master) is the job itself, so it stays required.
-  const general = (g) => g.names.every((n) => GENERAL.test(n) && !titles.some((t) => hasTerm(t, n.toLowerCase())));
+  const titles = titlesOf(roles);
+  const recruiting = [...must, ...either, ...titles].some((x) => HIRES_RECRUITERS.test(x));
+  const general = (g) => g.names.every((n) => isGeneral(n, titles));
+  const join = (groups) => ({ names: groups.flatMap((g) => g.names), terms: groups.flatMap((g) => g.terms) });
+  const oneOf = either.length ? { names: either, terms: either.flatMap(spell), label: either.join(' or ') } : null;
   const specific = core.filter((g) => !general(g));
-  // A JD with only general skills has nothing else to search on.
-  const main = specific.length ? specific : core;
-  const soft = specific.length ? core.filter(general) : [];
+  // Automatic mode keeps general skills out of the AND chain. A person's own choice is kept as it is.
+  const main = manual ? (core.length ? core : [oneOf]) : specific.length ? specific : core;
+  const soft = !manual && specific.length ? core.filter(general) : [];
+  const pool = manual && core.length ? oneOf : null;
   const [a, b, c, d] = main;
   const places = linkedinPlaces(clean(location, 60));
-  const join = (groups) => ({ names: groups.flatMap((g) => g.names), terms: groups.flatMap((g) => g.terms) });
-  const anySoft = soft.length ? join(soft) : null;
+  const anySoft = pool || (soft.length ? join(soft) : null);
   const rest = [b, c, d, anySoft].filter(Boolean);
   const second = b || anySoft;
   const role = titles.length ? { names: [], terms: titles, isTitle: true } : null;
 
   const plans = [
-    ['Tight: top skills', b ? [a, b, c] : [a, anySoft]],
+    ['Tight: top skills', manual ? [...main, pool] : b ? [a, b, c] : [a, anySoft]],
     ['Title + skills', role && [role, a, b]],
     ['Balanced: main skill + any other', rest.length > 0 && [a, join(rest)]],
     ['Wide: main skill only', [a]],
@@ -154,7 +184,7 @@ export function buildStrings({ skills, nice, any, aliases, roles, location } = {
   };
   const name = (g) => g?.terms[0];
   // With only one specific skill, the general ones give the extra queries, one each.
-  const nb = name(b) || anySoft?.terms[0], nc = name(c) || anySoft?.terms[b ? 0 : 1];
+  const nb = name(b) || anySoft?.names[0], nc = name(c) || anySoft?.names[b ? 0 : 1];
   add('Top three', [name(a), name(b), name(c)]);
   add('Top two', [name(a), nb]);
   add('Main + third', [name(a), nc]);
@@ -162,7 +192,7 @@ export function buildStrings({ skills, nice, any, aliases, roles, location } = {
   add('Other spelling', [a.terms[1], nb]);
   add('Main + next', [name(a), name(d) || name(good[0])]);
   add('Main skill only', [name(a)]);
-  return { strings, recruiting, place: city, live: live.slice(0, 6), groups: [...main.map((g, i) => ({ ...g, weight: Math.max(2, 6 - i) })), ...soft.map((g) => ({ ...g, weight: 1 })), ...good.map((g) => ({ ...g, weight: 1 }))] };
+  return { strings, recruiting, place: city, live: live.slice(0, 6), groups: [...main.map((g, i) => ({ ...g, weight: Math.max(2, 6 - i) })), ...soft.map((g) => ({ ...g, weight: 1 })), ...(pool ? [{ ...pool, weight: 2 }] : []), ...good.map((g) => ({ ...g, weight: 1 }))] };
 }
 
 const RECRUITER = /recruiter|recruiting|talent acquisition|staffing|sourcer|bench sales/i;
@@ -205,6 +235,7 @@ export async function searchPeople({ live, groups, place, recruiting = false }, 
       // The smaller Brave plans allow one request a second.
       if (ran.length) await pause();
       ran.push(s.query);
+      const via = s.label;
       let found;
       try { found = await search(s.query); } catch (e) {
         limited = /limit/i.test(e.message);
@@ -217,10 +248,10 @@ export async function searchPeople({ live, groups, place, recruiting = false }, 
         const id = x.url.toLowerCase().split(/[?#]/)[0].replace('//www.', '//').replace(/\/+$/, '');
         const old = people.get(id);
         if (old) {
-          old.text += ` ${x.title} ${x.snippet}`; old.found_by += 1; old.place ||= x.place;
+          old.text += ` ${x.title} ${x.snippet}`; old.found_by += 1; if (!old.via.includes(via)) old.via.push(via); old.place ||= x.place;
           // Another query often shows another part of the profile; the AI judge reads these too.
           if (x.snippet && x.snippet !== old.snippet && old.more.length < 2 && !old.more.includes(x.snippet)) old.more.push(x.snippet);
-        } else people.set(id, { url: x.url, title: x.title, snippet: x.snippet, more: [], place: x.place, found_by: 1, text: `${x.title} ${x.snippet}` });
+        } else people.set(id, { url: x.url, title: x.title, snippet: x.snippet, more: [], place: x.place, found_by: 1, via: [via], text: `${x.title} ${x.snippet}` });
       }
     }
   };

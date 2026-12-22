@@ -3,7 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { q, tx, HttpError } from './db.js';
 import multer from 'multer';
 import { parseJd, scoreCandidate, hasTerm } from './lib/jd.js';
-import { buildSourcing, buildStrings, searchPeople, searchGithub } from './lib/sourcing.js';
+import { buildSourcing, buildStrings, defaultModes, isGeneral, searchPeople, searchGithub } from './lib/sourcing.js';
 import { config } from './config.js';
 import { askLlm } from './ai.js';
 import { JD_PROMPT, stripContacts, mergeAi } from './lib/jd-ai.js';
@@ -247,6 +247,36 @@ consultants.post('/match', searchLimiter, async (req, res) => {
 // ---------- profiles outside our database ----------
 // Live API calls can cost money, so they need an approved account and have a tighter limit.
 const sourceLimiter = limiter(20, 60 * 60 * 1000, 'Too many outside searches. Try again in an hour.');
+// Strings only: no outside search, so it can run on every button click.
+consultants.post('/strings', async (req, res) => {
+  const b = req.body || {};
+  if (b.defaults) return res.json({ modes: defaultModes(b) });
+  res.json({ strings: buildStrings(b).strings });
+});
+
+// Right / Wrong on a result. Sending no mark removes it.
+consultants.post('/source/feedback', async (req, res) => {
+  const b = req.body || {};
+  const url = txt(b.url, 300);
+  if (!/^https:\/\/(www\.)?linkedin\.com\/in\/[^\s]+$/i.test(url || '')) bad('Not a LinkedIn profile link.');
+  const job = (txt(b.job, 80) || '').toLowerCase();
+  if (!b.mark) await q('DELETE FROM sourcing_feedback WHERE tenant_id = $1 AND url = $2 AND job = $3', [tid(req), url, job]);
+  else {
+    if (!['right', 'wrong'].includes(b.mark)) bad('Mark must be right or wrong.');
+    await q(`INSERT INTO sourcing_feedback (tenant_id, url, job, mark, ai_verdict, via) VALUES ($1, $2, $3, $4, $5, $6)
+      ON CONFLICT (tenant_id, url, job) DO UPDATE SET mark = excluded.mark, ai_verdict = excluded.ai_verdict, via = excluded.via, at = now()`,
+    [tid(req), url, job, b.mark, ['strong', 'maybe', 'no'].includes(b.verdict) ? b.verdict : null, csv(b.via, 8, 40)]);
+  }
+  res.json({ stats: await feedbackStats(tid(req)) });
+});
+
+// Which live searches bring the right people.
+async function feedbackStats(tenant) {
+  const { rows } = await q(`SELECT v AS search, count(*) FILTER (WHERE mark = 'right')::int AS right, count(*) FILTER (WHERE mark = 'wrong')::int AS wrong
+    FROM sourcing_feedback, unnest(via) AS v WHERE tenant_id = $1 GROUP BY v ORDER BY 2 DESC, 3, 1`, [tenant]);
+  return rows;
+}
+
 consultants.post('/source', sourceLimiter, async (req, res) => {
   const b = req.body || {};
   const s = buildSourcing(b, SKILLS);
@@ -259,7 +289,11 @@ consultants.post('/source', sourceLimiter, async (req, res) => {
         .then(async (r) => {
           out.linkedin = r.rows; out.live = r.ran; out.notes.push(...r.notes);
           if (!r.rows.length || !config.ai.baseUrl) { out.linkedin = r.rows.map(({ more, ...x }) => x); return; }
-          const job = { must: csv(b.skills, 8, 40), nice: csv(b.nice, 4, 40), title: txt(b.title, 80), minExp: Number(b.min_exp) || null };
+          const title = txt(b.title, 80);
+          const titles = [title, ...csv(b.roles, 8, 80)].filter(Boolean).map((t) => t.toLowerCase());
+          const must = csv(b.skills, 8, 40), anyOne = csv(b.anyOne, 8, 40);
+          const general = [...must, ...anyOne].filter((s) => isGeneral(s, titles));
+          const job = { must: must.filter((s) => !general.includes(s)), anyOne: anyOne.filter((s) => !general.includes(s)), general, nice: csv(b.nice, 4, 40), title, minExp: Number(b.min_exp) || null };
           try {
             const verdicts = await askLlm(JUDGE_PROMPT, judgeInput(job, r.rows), { tenantId: tid(req), feature: 'judge' });
             out.linkedin = applyVerdicts(r.rows, verdicts);
@@ -272,6 +306,18 @@ consultants.post('/source', sourceLimiter, async (req, res) => {
       s.queries.github && searchGithub(s.queries.github, config.githubToken)
         .then((r) => { out.github = r; }, (e) => { out.notes.push(`github: ${e.message}`); }),
     ]);
+    // Marks are extra: a problem with them (migration not run yet) must not lose the search results.
+    try {
+      if (out.linkedin?.length) {
+        const { rows } = await q('SELECT url, mark FROM sourcing_feedback WHERE tenant_id = $1 AND job = $2 AND url = ANY($3::text[])',
+          [tid(req), (txt(b.title, 80) || '').toLowerCase(), out.linkedin.map((x) => x.url)]);
+        const marks = new Map(rows.map((r) => [r.url, r.mark]));
+        out.linkedin = out.linkedin.map((x) => ({ ...x, mark: marks.get(x.url) || null }));
+      }
+      out.stats = await feedbackStats(tid(req));
+    } catch (e) {
+      console.warn('[feedback]', e.message);
+    }
     if (!config.braveKey) out.notes.push('LinkedIn results inside the app are off (BRAVE_API_KEY not set). Use the links under each string.');
   } else out.notes.push('Results inside the app need an approved account. The links work now.');
   res.json(out);
