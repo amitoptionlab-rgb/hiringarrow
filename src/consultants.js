@@ -5,6 +5,8 @@ import multer from 'multer';
 import { parseJd, scoreCandidate, hasTerm } from './lib/jd.js';
 import { buildSourcing, searchLinkedin, searchGithub } from './lib/sourcing.js';
 import { config } from './config.js';
+import { askLlm } from './ai.js';
+import { JD_PROMPT, stripContacts, mergeAi } from './lib/jd-ai.js';
 import { parseResume } from './lib/resume-parse.js';
 
 // Consultant profiles: add/edit your own, search public ones across tenants.
@@ -168,7 +170,16 @@ consultants.post('/match', searchLimiter, async (req, res) => {
   const raw = String(b.jd || '').slice(0, 20000);
   // Skills already used on visible, available profiles count too, beyond the built-in dictionary.
   const known = raw ? (await q(`SELECT DISTINCT s FROM consultants c, unnest(c.skills) s WHERE ${base} AND c.status = 'available' AND length(s) > 1 LIMIT 5000`, p)).rows.map((r) => r.s) : [];
-  const jd = parseJd(raw, SKILLS, known, TITLES);
+  let jd = parseJd(raw, SKILLS, known, TITLES);
+  let dict = SKILLS;
+  let readBy = config.ai.baseUrl ? 'rules' : 'rules-no-ai';
+  if (raw && config.ai.baseUrl) {
+    try {
+      const ai = mergeAi(jd, await askLlm(JD_PROMPT, stripContacts(raw)), SKILLS);
+      if (ai) { ({ jd, dict } = ai); readBy = 'ai'; }
+    } catch (e) { console.warn('[jd] AI could not read the JD, using rules:', e.message); }
+  }
+  jd.read_by = readBy;
   const typed = csv(b.skills, 30, 40);
   if (typed.length) { jd.must = [...new Set(typed.map((s) => SKILL_ALIAS.get(s) || s))]; jd.nice = []; }
   jd.must = jd.must.slice(0, 30);
@@ -176,7 +187,7 @@ consultants.post('/match', searchLimiter, async (req, res) => {
   const sk = [...jd.must, ...jd.nice];
   if (!sk.length) return res.json({ skills_used: [], rows: [], jd });
 
-  const terms = sk.flatMap((k) => [k, ...(SKILLS[k] || [])]);
+  const terms = sk.flatMap((k) => [k, ...(dict[k] || [])]);
   const sn = add(terms);
   const tq = add(terms.map((t) => `"${t.replace(/"/g, '')}"`).join(' or '));
   // Wide net here (tags OR resume text); scoreCandidate() below does the exact matching.
@@ -208,7 +219,7 @@ consultants.post('/match', searchLimiter, async (req, res) => {
      FROM consultants c WHERE ${where}
      ORDER BY (SELECT count(*) FROM unnest(c.skills) s WHERE s = ANY(${sn}::text[])) DESC, c.updated_at DESC LIMIT ${CAP}`, p);
   let scored = rows.map(({ resume_text, ...r }) => {
-    const x = scoreCandidate({ ...r, resume_text }, jd, SKILLS);
+    const x = scoreCandidate({ ...r, resume_text }, jd, dict);
     return { ...r, ...x, matched: x.matched_skills.length };
   }).filter((r) => r.matched && (!mm || r.matched * 100 >= mm * sk.length));
   const n = (v, empty) => (v == null ? empty : Number(v));

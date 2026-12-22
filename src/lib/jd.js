@@ -170,7 +170,7 @@ export function scoreCandidate(c, jd, dict, now = new Date()) {
   const ownRate = c.rate_usd_hr == null ? null : Number(c.rate_usd_hr);
   // A bill rate is what the client pays, so a consultant asking the same amount leaves no margin.
   if (jd.rate?.bill && ownRate >= jd.rate.max) flags.push(`Rate $${ownRate}/hr leaves no margin under bill rate $${jd.rate.max}/hr`);
-  else if (jd.rate && ownRate > jd.rate.max) flags.push(`Rate $${ownRate}/hr is above JD $${jd.rate.max}/hr`);
+  else if (jd.rate && !jd.rate.flexible && ownRate > jd.rate.max) flags.push(`Rate $${ownRate}/hr is above JD $${jd.rate.max}/hr`);
   if (jd.domain && resume && !hasTerm(resume, jd.domain)) flags.push(`${jd.domain} domain not seen in resume`);
   flags.push(...shortSkills);
   if (related.length) flags.push(`Related skill only: ${related.join(', ')}`);

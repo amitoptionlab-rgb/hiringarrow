@@ -1,0 +1,17 @@
+import { mergeAi, stripContacts } from '../src/lib/jd-ai.js';
+import { parseJd, scoreCandidate } from '../src/lib/jd.js';
+let failed = 0;
+const check = (name, ok, extra) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '   -> ' + JSON.stringify(extra)}`); if (!ok) failed++; };
+const dict = { sharepoint: [] };
+const base = parseJd('Work Location: Detroit, MI (Onsite)\n$80-85/hr\nSharepoint', dict);
+const r = mergeAi(base, { must: [{ skill: 'Teamcenter', also: ['TCUA'] }, { skill: 'Substance Compliance' }], mode: 'remote', visa: 'any', rate_min: 80, rate_max: 85, rate_flexible: true }, dict);
+check('AI skills replace the word list', r.jd.must.join() === 'teamcenter,substance compliance', r.jd.must);
+check('update wins: remote, any visa', r.jd.mode === 'remote' && r.jd.any_visa && !r.jd.ask.includes('visa'), r.jd);
+const s = scoreCandidate({ resume_text: 'TCUA substance compliance rollout', rate_usd_hr: 95, city: 'Dallas', state: 'TX', remote_ok: true }, r.jd, r.dict);
+check('alias matches, flexible rate not flagged', !s.missing_must.length && !s.flags.some((f) => f.startsWith('Rate')), s);
+check('empty reply falls back', mergeAi(base, { must: [] }, dict) === null);
+check('contacts removed before sending', !/@|448/.test(stripContacts('From: A <a@b.com>\nCall 201.448.8157 or x@y.com')));
+const o = mergeAi(base, { must: [{ skill: 'Java' }, { skill: 'Kotlin' }], any: [['Java', 'Kotlin'], ['Go', 'Java']] }, dict);
+const k = scoreCandidate({ resume_text: 'Java developer', city: 'Detroit', state: 'MI' }, o.jd, o.dict);
+check('AI or-group: one is enough', o.jd.any.length === 1 && !k.missing_must.length, [o.jd.any, k.missing_must]);
+process.exit(failed ? 1 : 0);
