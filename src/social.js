@@ -3,7 +3,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
+import { signSession } from './lib/session.js';
 import rateLimit from 'express-rate-limit';
 import { config } from './config.js';
 import { tx } from './db.js';
@@ -46,7 +46,6 @@ const setCookie = (res, key, val, maxAge) => res.append('Set-Cookie',
   `${key}=${val}; Path=/auth; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${config.baseUrl.startsWith('https://') ? '; Secure' : ''}`);
 const same = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(String(b)); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 
-const sign = (u) => jwt.sign({ uid: u.id, tid: u.tenant_id, role: u.role }, config.jwtSecret, { expiresIn: '7d' });
 // Social-only accounts get a random password nobody knows, so password login cannot succeed for them.
 const unusableHash = () => bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
 
@@ -142,7 +141,7 @@ social.get('/:provider/callback', async (req, res) => {
     }
     await audit(req, r.created ? 'auth.signup' : 'auth.login', { tenantId: r.user.tenant_id, userId: r.user.id, details: { email, provider: name }, issueDevice: true });
     setCookie(res, cookieName(name), '', 0);
-    res.redirect('/#social=' + sign(r.user) + (r.created ? '&new=1' : ''));
+    res.redirect('/#social=' + (await signSession(r.user)) + (r.created ? '&new=1' : ''));
   } catch (e) {
     console.error(`[social] ${name} error: ${e.message}`);
     fail('failed');

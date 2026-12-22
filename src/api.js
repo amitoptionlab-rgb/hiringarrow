@@ -1,6 +1,5 @@
 import express from 'express';
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import dns from 'node:dns/promises';
 import { parse } from 'csv-parse/sync';
@@ -22,6 +21,9 @@ import { renderMessage } from './lib/render.js';
 import { sendMail } from './lib/mailer.js';
 import { allowance } from './lib/limits.js';
 import { sendVerifyMail } from './lib/verify-mail.js';
+import { sendResetMail, RESET_TTL_SEC } from './lib/reset-mail.js';
+import { signReset, verifyReset } from './lib/tokens.js';
+import { signSession, readSession } from './lib/session.js';
 import { verifyContacts } from './lib/verify-contacts.js';
 import { isFreeEmail } from './lib/email-policy.js';
 import { audit, auditMutations } from './lib/audit.js';
@@ -36,7 +38,9 @@ const uuid = (v, msg = 'Invalid id.') => { if (!UUID.test(v || '')) throw new Ht
 
 // ---------- auth ----------
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false });
-const sign = (u) => jwt.sign({ uid: u.id, tid: u.tenant_id, role: u.role }, config.jwtSecret, { expiresIn: '7d' });
+// At most 3 reset mails per address per hour, so nobody can flood someone else's inbox.
+const resetLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 3, standardHeaders: false, legacyHeaders: false, validate: false,
+  keyGenerator: (req) => String(req.body?.email || '').trim().toLowerCase().slice(0, 254), message: { error: 'Too many reset requests. Try again in an hour.' } });
 
 api.post('/auth/signup', authLimiter, async (req, res) => {
   const email = need(req.body.email, 'Enter your email.').toLowerCase();
@@ -68,7 +72,7 @@ api.post('/auth/signup', authLimiter, async (req, res) => {
     return res.status(201).json({ verify: true, email });
   }
   await audit(req, 'auth.signup', { tenantId: user.tenant_id, userId: user.id, details: { email }, issueDevice: true });
-  res.status(201).json({ token: sign(user) });
+  res.status(201).json({ token: await signSession(user) });
 });
 
 api.post('/auth/login', authLimiter, async (req, res) => {
@@ -85,13 +89,41 @@ api.post('/auth/login', authLimiter, async (req, res) => {
     return res.status(403).json({ error: 'Please confirm your email first. We just sent you a new link.' });
   }
   await audit(req, 'auth.login', { tenantId: u.tenant_id, userId: u.id, details: { email }, issueDevice: true });
-  res.json({ token: sign(u) });
+  res.json({ token: await signSession(u) });
 });
 
-api.use((req, res, next) => {
+api.post('/auth/forgot', authLimiter, resetLimiter, async (req, res) => {
+  const email = need(req.body.email, 'Enter your email.').toLowerCase();
+  const { rows: [u] } = await q('SELECT id, tenant_id, password_hash FROM users WHERE email = $1', [email]);
+  await audit(req, 'auth.reset_request', { tenantId: u?.tenant_id, userId: u?.id, success: !!u, details: { email }, issueDevice: true });
+  // Not awaited, and the same answer either way: the reply must not reveal which emails have accounts.
+  if (u) sendResetMail(email, signReset(u.id, u.password_hash, RESET_TTL_SEC));
+  res.json({ ok: true });
+});
+
+api.post('/auth/reset', authLimiter, async (req, res) => {
+  const token = String(req.body.token || '');
+  const password = String(req.body.password || '');
+  if (password.length < 8) throw new HttpError(400, 'Password must be at least 8 characters.');
+  const bad = () => new HttpError(400, 'This link is not valid or has expired. Ask for a new one.');
+  const id = token.split('.')[0];
+  if (!UUID.test(id)) throw bad();
+  const { rows: [u] } = await q('SELECT id, tenant_id, password_hash FROM users WHERE id = $1', [id]);
+  if (!u || !verifyReset(token, u.password_hash)) throw bad();
+  // The old hash in WHERE makes the link single-use even if two requests arrive together.
+  // Opening the link also proves the address, so mark it verified.
+  const { rowCount } = await q('UPDATE users SET password_hash = $3, email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1 AND password_hash = $2',
+    [u.id, u.password_hash, await bcrypt.hash(password, 11)]);
+  if (!rowCount) throw bad();
+  await audit(req, 'auth.reset', { tenantId: u.tenant_id, userId: u.id, issueDevice: true });
+  res.json({ ok: true });
+});
+
+api.use(async (req, res, next) => {
   const h = req.headers.authorization || '';
-  try { req.user = jwt.verify(h.startsWith('Bearer ') ? h.slice(7) : '', config.jwtSecret); next(); }
-  catch { res.status(401).json({ error: 'Please log in again.' }); }
+  const s = await readSession(h.startsWith('Bearer ') ? h.slice(7) : '');
+  if (!s) return res.status(401).json({ error: 'Please log in again.' });
+  req.user = s; next();
 });
 
 api.use(auditMutations());

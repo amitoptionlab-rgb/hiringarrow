@@ -22,5 +22,8 @@ export function verifyTimed(kind, token) {
   if (+exp < Date.now() / 1000) return null;
   return same(mac(kind + ":" + id + ":" + exp), sig) ? id : null;
 }
+// Password reset: the mac covers the current password hash, so the link dies as soon as the password changes.
+export const signReset = (id, hash, ttlSec) => signTimed('r:' + hash, id, ttlSec);
+export const verifyReset = (token, hash) => verifyTimed('r:' + hash, token);
 export const signLink = (messageId, url) => mac(`l:${messageId}:${url}`);
 export const verifyLink = (messageId, url, sig) => same(mac(`l:${messageId}:${url}`), String(sig || ''));
