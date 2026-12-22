@@ -142,14 +142,19 @@ function dashPanels(d) {
     : (['suspended', 'paused'].includes(me.status) ? '<div class="banner bad"><b>Sending is switched off for your account.</b> Contact support.</div>' : '');
   const pctFmt = (v) => (v * 100).toFixed(2) + '%';
   const labels = s.series.map((d) => new Date(d.day + 'T00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }));
-  await shell('overview', `<div class="head"><div><h1>Overview</h1><p class="muted">Last 30 days</p></div><a class="btn" href="#/campaigns/new" style="text-decoration:none">New campaign</a></div>${banner}${checklist(s.checklist)}
-  <div class="panel"><h2>What happened to your emails</h2>${s.sent ? `<div class="funnel">${rows.map(([l, v, p]) => `<div class="fr"><span>${l}</span><div class="bar"><i style="width:${Math.max(p, v ? 1 : 0)}%"></i></div><span><b>${num(v)}</b> <span class="muted">${p.toFixed(p === 100 ? 0 : 1)}%</span></span></div>`).join('')}</div>`
-    : '<p class="muted">Nothing sent yet. Add contacts, then create your first campaign.</p>'}</div>
+  const tiles = s.sent ? `<div class="ov-tiles">${rows.map(([l, v, p], i) => `<div class="panel ov-tile"><span class="muted">${l}</span><b>${num(v)}</b><span class="muted small">${i ? p.toFixed(1) + '% of sent' : 'emails'}</span></div>`).join('')}</div>`
+    : '<div class="panel"><p class="muted">Nothing sent yet. Add contacts, then create your first email.</p></div>';
+  const atRisk = s.sent && (cr >= s.circuit.complaintRate * 0.5 || br >= s.circuit.bounceRate * 0.5);
+  const health = atRisk ? `<div class="banner bad"><b>Check your list.</b> Spam complaints ${pctFmt(cr)}, bounces ${pctFmt(br)}. Sending can be paused if these keep rising. See More details below.</div>` : '';
+  await shell('overview', `<div class="head"><div><h1>Overview</h1><p class="muted">Last 30 days</p></div><a class="btn" href="#/campaigns/new" style="text-decoration:none">New campaign</a></div>${banner}${health}${checklist(s.checklist)}
+  ${tiles}
+  ${camps.length ? `<div class="panel"><h2>Recent campaigns</h2>${campaignTable(camps.slice(0, 5))}</div>` : ''}
+  <details class="ov-more"><summary>More details: chart, sender health, contacts, plan, domains</summary>
   ${s.series.some((d) => d.sent || d.opens || d.clicks) ? `<div class="panel"><h2>Last 14 days</h2>${chart({ labels, sent: s.series.map((d) => d.sent), opens: s.series.map((d) => d.opens), clicks: s.series.map((d) => d.clicks), label: 'Emails sent, opens and clicks per day for the last 14 days' })}</div>` : ''}
   <div class="panel"><h2>Sender health</h2><p class="muted">Gmail and Yahoo start filtering you to spam when complaints pass 0.3%. We pause a campaign at 0.1%.</p>
     <div class="meters">${meter('Spam complaints', cr, s.circuit.complaintRate, pctFmt, 'of sent')}${meter('Bounces', br, s.circuit.bounceRate, pctFmt, 'of sent')}
     ${meter('Sent today', s.day.used, s.day.limit || s.day.used || 1, num, s.day.limit ? '' : '(no daily cap)')}${meter('Sent this month', s.month.used, s.month.limit, num, '')}</div></div>
-  ${dashPanels(dash)}<div class="panel"><h2>Recent campaigns</h2>${camps.length ? campaignTable(camps.slice(0, 5)) : '<p class="muted">No campaigns yet.</p>'}</div>`);
+  ${dashPanels(dash)}</details>`);
 }
 const statusLabel = (c) => c.status === 'scheduled' ? `scheduled · ${whenTime(c.scheduled_at)}` : c.status.replace('_', ' ');
 function campaignTable(camps) {
