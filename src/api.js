@@ -14,6 +14,7 @@ import { startCampaign, runPreflight } from './lib/campaign-send.js';
 import { enrollSafe } from './lib/automation.js';
 import { automations } from './automations.js';
 import { aiRouter } from './ai.js';
+import { team } from './team.js';
 import { consultants } from './consultants.js';
 import crypto from 'node:crypto';
 import { parseContactsFile, ImportError } from './lib/import-parse.js';
@@ -127,6 +128,15 @@ api.use(async (req, res, next) => {
 });
 
 api.use(auditMutations());
+// Company setup belongs to the owner. Hiding the menu is not enough, so it is refused here too.
+api.use((req, res, next) => {
+  if (!['owner', 'admin'].includes(req.user.role)
+    && (/^\/(team|keys|tenant|billing)(\/|$)/i.test(req.path) || (req.method !== 'GET' && /^\/domains(\/|$)/i.test(req.path)))) {
+    return res.status(403).json({ error: 'Only the account owner can do this.' });
+  }
+  next();
+});
+api.use('/team', team);
 const tid = (req) => req.user.tid;
 const testLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => req.user.tid, message: { error: 'Too many test emails. Try again in an hour.' } });
 api.use('/automations', automations);
