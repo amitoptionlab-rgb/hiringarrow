@@ -67,7 +67,18 @@ export async function searchGithub(query, token, fetchFn = fetch) {
 // 2. live: short plain queries for Brave. Its operators are experimental, so nested OR groups are never sent to it;
 //    each spelling and combination gets its own query and the results are merged.
 const NOISE = ['recruiter', 'talent acquisition', 'bench sales'];
-const SENIORITY = /^(?:(?:senior|sr\.?|junior|jr\.?|lead|principal|staff)\s+)+/i;
+const SENIORITY = /^(?:(?:senior|sr\.?|junior|jr\.?|lead(?!\s+gen)|principal|staff(?!ing))\s+)+/i;
+// A JD that hires recruiters must not exclude recruiters.
+const HIRES_RECRUITERS = /recruit|talent acquisition|talent sourc|sourcer|staffing|bench sales/i;
+// Titles as people write them: no "(Remote)", "- Contract" or level numbers. "Java/J2EE Developer" is two titles.
+const cleanTitle = (t) => {
+  const s = t.replace(/\([^)]*\)?/g, ' ').replace(/\s+[-–|]\s+(?:remote|hybrid|onsite|on-site|contract|w2|c2c)\b.*$/i, '')
+    .replace(/\s+/g, ' ').trim().replace(SENIORITY, '').replace(/\s+(?:i{1,3}|iv|[1-4])$/i, '').toLowerCase();
+  const two = /^([a-z0-9+#.]{3,})\s*\/\s*([a-z0-9+#.]{3,})\s+(.+)$/.exec(s);
+  return two ? [`${two[1]} ${two[3]}`, `${two[2]} ${two[3]}`] : [s];
+};
+// Inside one OR group "java" already finds "core java" and "java 8", so the longer ones only use up operators.
+const prune = (terms) => terms.filter((t) => !terms.some((u) => u !== t && hasTerm(t.toLowerCase(), u.toLowerCase())));
 const fits = (q) => q.length <= 400 && q.split(/\s+/).length <= 50;
 const phrase = (s) => `"${s}"`;
 const orGroup = (terms) => (terms.length > 1 ? `(${terms.map(quote).join(' OR ')})` : quote(terms[0]));
@@ -87,7 +98,8 @@ export function buildStrings({ skills, nice, any, aliases, roles, location } = {
   const core = must.map(group).filter(Boolean), good = extra.map(group).filter(Boolean);
   if (!core.length) return { strings: [], live: [], groups: [] };
 
-  const titles = [...new Set(list(roles, 8).map((t) => t.replace(SENIORITY, '').toLowerCase()).filter(Boolean))].slice(0, 6);
+  const titles = [...new Set(list(roles, 8).flatMap(cleanTitle).filter(Boolean))].slice(0, 6);
+  const recruiting = [...must, ...titles].some((x) => HIRES_RECRUITERS.test(x));
   const [a, b, c, d] = core;
   const places = linkedinPlaces(clean(location, 60));
   const join = (groups) => ({ names: groups.flatMap((g) => g.names), terms: groups.flatMap((g) => g.terms) });
@@ -101,19 +113,25 @@ export function buildStrings({ skills, nice, any, aliases, roles, location } = {
     ['Wide: main skill only', [a]],
   ];
   // Every concept gets all its spellings; a skill with several names in one group keeps at least one of each.
-  const terms = (g, n) => [...new Set(g.isTitle ? g.terms.slice(0, n + 2) : g.names.flatMap((k) => spell(k).slice(0, n)))];
-  const not = `NOT (${NOISE.map(quote).join(' OR ')})`;
+  const terms = (g, n) => prune([...new Set(g.isTitle ? g.terms : g.names.flatMap((k) => prune(spell(k)).slice(0, n)))]).slice(0, g.isTitle ? n + 2 : undefined);
+  const not = recruiting ? '' : ` NOT (${NOISE.map(quote).join(' OR ')})`;
   const strings = [];
   const seen = new Set();
   for (const [label, plan] of plans) {
     if (!plan) continue;
     const groups = plan.filter(Boolean);
-    const keywords = `${groups.map((g) => orGroup(terms(g, 4))).join(' AND ')} ${not}`;
+    const keywords = `${groups.map((g) => orGroup(terms(g, 4))).join(' AND ')}${not}`;
     // Google takes about 32 words and has no AND or NOT keyword.
     const where = places.length > 1 ? `(${places.slice(0, 2).map(phrase).join(' OR ')})` : phrase(places[0]);
-    const query = `site:www.linkedin.com/in ${groups.map((g) => orGroup(terms(g, 2))).join(' ')} ${where} -recruiter`;
+    const google = (n) => `site:www.linkedin.com/in ${groups.map((g) => orGroup(terms(g, n))).join(' ')} ${where}${recruiting ? '' : ' -recruiter'}`;
+    // Past 32 words Google ignores the rest, so fall back to one spelling each.
+    const query = google(2).split(/\s+/).length <= 32 ? google(2) : google(1);
     if (!seen.has(keywords)) { seen.add(keywords); strings.push({ label, keywords, query }); }
   }
+
+  // Free LinkedIn accounts accept only a few operators: two concepts, two spellings, no NOT.
+  const short = [a, b].filter(Boolean).map((g) => orGroup(terms(g, 2))).join(' AND ');
+  if (b && !seen.has(short)) strings.push({ label: 'Short: for free LinkedIn', keywords: short, query: `site:www.linkedin.com/in ${[a, b].filter(Boolean).map((g) => orGroup(terms(g, 1))).join(' ')} ${places.length ? phrase(places[0]) : ''}` });
 
   const city = places[0].split(',')[0];
   const live = [];
@@ -132,20 +150,20 @@ export function buildStrings({ skills, nice, any, aliases, roles, location } = {
   add('Other spelling', [a.terms[1], name(b)]);
   add('Main + next', [name(a), name(d) || name(good[0])]);
   add('Main skill only', [name(a)]);
-  return { strings, place: city, live: live.slice(0, 6), groups: [...core.map((g, i) => ({ ...g, weight: Math.max(2, 6 - i) })), ...good.map((g) => ({ ...g, weight: 1 }))] };
+  return { strings, recruiting, place: city, live: live.slice(0, 6), groups: [...core.map((g, i) => ({ ...g, weight: Math.max(2, 6 - i) })), ...good.map((g) => ({ ...g, weight: 1 }))] };
 }
 
 const RECRUITER = /recruiter|recruiting|talent acquisition|staffing|sourcer|bench sales/i;
 const LEARNER = /student|intern\b|trainee|fresher|aspiring|seeking/i;
 
 // Second round: what good profiles call themselves, plus spellings the first round did not use.
-export function followUps(rows, { live, groups, place = 'United States' }) {
+export function followUps(rows, { live, groups, place = 'United States', recruiting = false }) {
   const main = groups[0];
   // The same place words as the first round ("TX" is searched as "Texas").
   const where = ` "${place}"`;
   const headlines = rows.filter((r) => r.matched.includes(main.label))
     .map((r) => clean(String(r.title).replace(/\s*\|\s*LinkedIn\s*$/i, '').split(/\s+[-–|]\s+/)[1], 60).replace(/\s+(?:at|@)\s.*$/i, '').replace(/\.{2,}|…/g, '').trim().toLowerCase())
-    .filter((h) => h.length > 5 && h.split(' ').length <= 6 && !LEARNER.test(h) && !RECRUITER.test(h));
+    .filter((h) => h.length > 5 && h.split(' ').length <= 6 && !LEARNER.test(h) && (recruiting || !RECRUITER.test(h)));
   const words = [...new Set(headlines)].slice(0, 2).map((h) => [h, main.terms[0]]);
   for (const g of groups.slice(0, 3)) for (const t of g.terms.slice(1, 3)) words.push(g === main ? [t] : [main.terms[0], t]);
   const done = new Set(live.map((x) => x.query));
@@ -155,7 +173,7 @@ export function followUps(rows, { live, groups, place = 'United States' }) {
 
 // Runs every live query, merges the same person and ranks by the skills visible in the search result text.
 // When fewer than five people show half the skills, a second round searches again.
-export async function searchPeople({ live, groups, place }, key, { fetchFn = fetch, city = '', wait = 1100 } = {}) {
+export async function searchPeople({ live, groups, place, recruiting = false }, key, { fetchFn = fetch, city = '', wait = 1100 } = {}) {
   const people = new Map(), notes = [], ran = [];
   const total = groups.reduce((n, g) => n + g.weight, 0);
   let limited = false;
@@ -183,7 +201,7 @@ export async function searchPeople({ live, groups, place }, key, { fetchFn = fet
         continue;
       }
       for (const x of found) {
-        if (RECRUITER.test(x.title)) continue;
+        if (!recruiting && RECRUITER.test(x.title)) continue;
         const id = x.url.toLowerCase().split(/[?#]/)[0].replace('//www.', '//').replace(/\/+$/, '');
         const old = people.get(id);
         if (old) {
@@ -201,6 +219,6 @@ export async function searchPeople({ live, groups, place }, key, { fetchFn = fet
   await run(live);
   let rows = ranked();
   // No second round once the search limit is reached; one odd failure does not stop it.
-  if (!limited && rows.filter((r) => r.score >= 50).length < 5) { await run(followUps(rows, { live, groups, place })); rows = ranked(); }
+  if (!limited && rows.filter((r) => r.score >= 50).length < 5) { await run(followUps(rows, { live, groups, place, recruiting })); rows = ranked(); }
   return { rows: rows.slice(0, 30), notes, ran };
 }

@@ -24,8 +24,8 @@ check('rate limit message', await searchGithub('x', '', fake({}, false, 403)).th
 const jd = { skills: ['teamcenter', 'substance compliance', 'active workspace', 'bmide', 'java', 'kotlin'], nice: ['rac'], any: [['java', 'kotlin']],
   aliases: { teamcenter: ['siemens teamcenter', 'tcua'], 'active workspace': ['aws teamcenter'] }, roles: ['Sr. Teamcenter Developer', 'PLM Developer'], location: 'Dallas, TX' };
 const plan = buildStrings(jd);
-check('several recruiter strings', plan.strings.length === 4 && new Set(plan.strings.map((x) => x.keywords)).size === 4, plan.strings);
-check('AND between concepts, OR inside, NOT for noise', plan.strings[0].keywords.startsWith('(teamcenter OR "siemens teamcenter" OR tcua) AND "substance compliance" AND ') && plan.strings[0].keywords.includes('NOT (recruiter OR "talent acquisition"'), plan.strings[0]);
+check('several recruiter strings', plan.strings.length === 5 && new Set(plan.strings.map((x) => x.keywords)).size === 5, plan.strings);
+check('AND between concepts, OR inside, NOT for noise', plan.strings[0].keywords.startsWith('(teamcenter OR tcua) AND "substance compliance" AND ') && plan.strings[0].keywords.includes('NOT (recruiter OR "talent acquisition"'), plan.strings[0]);
 check('title variants without seniority', plan.strings[1].keywords.startsWith('("teamcenter developer" OR "plm developer") AND '), plan.strings[1]);
 check('live queries stay plain', plan.live.length === 6 && plan.live.every((x) => !/\(| OR | AND /.test(x.query)), plan.live);
 check('inside Brave limits', plan.live.every((x) => x.query.length <= 400 && x.query.split(/\s+/).length <= 50), plan.live);
@@ -76,4 +76,14 @@ const dirty = await searchPeople(plan, 'k', { fetchFn: fake({ web: { results: [{
 check('entities are decoded', dirty.rows[0].title === 'X - R&D' && dirty.rows[0].snippet === "it's C++", dirty.rows);
 const stateOnly = buildStrings({ skills: ['teamcenter'], aliases: { teamcenter: ['tcua'] }, location: 'TX' });
 check('second round searches the same place', followUps([], stateOnly).every((x) => x.query.includes('"Texas"')), followUps([], stateOnly));
+const rec = buildStrings({ skills: ['talent acquisition', 'bench sales'], roles: ['Technical Recruiter', 'Lead Generation Specialist'] });
+check('recruiter JD is not excluded', rec.strings.every((x) => !/NOT \(|-recruiter/.test(`${x.keywords} ${x.query}`)), rec.strings);
+const hr = await searchPeople(rec, 'k', { fetchFn: fake({ web: { results: [{ url: 'https://www.linkedin.com/in/r', title: 'R - Technical Recruiter', description: 'bench sales' }] } }), wait: 0 });
+check('recruiter profiles are kept for a recruiter JD', hr.rows.length === 1, hr.rows);
+check('"lead generation" keeps its first word', rec.strings.some((x) => x.keywords.includes('lead generation specialist')), rec.strings);
+const tt = buildStrings({ skills: ['java'], aliases: { java: ['core java', 'j2ee', 'java 8'] }, roles: ['Sr. Java Developer III', 'Java/J2EE Developer', 'Backend Engineer (Remote)'] });
+check('titles cleaned and split', tt.strings.some((x) => x.keywords.startsWith('("java developer" OR "j2ee developer" OR "backend engineer") AND')), tt.strings);
+check('longer spellings of the same word are dropped', tt.strings[0].keywords.startsWith('(java OR j2ee) NOT'), tt.strings[0]);
+const sh = plan.strings.at(-1).keywords;
+check('short string has few operators and no NOT', (sh.match(/\b(AND|OR|NOT)\b/g) || []).length <= 3 && !sh.includes('NOT'), sh);
 process.exit(failed ? 1 : 0);
