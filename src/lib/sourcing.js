@@ -199,6 +199,16 @@ export function buildStrings({ skills, anyOne, nice, any, aliases, roles, locati
 const RECRUITER = /recruiter|recruiting|talent acquisition|staffing|sourcer|bench sales/i;
 const LEARNER = /student|intern\b|trainee|fresher|aspiring|seeking/i;
 
+// Why a result does not belong in the main list. Empty when it does. Nobody is deleted: the page folds them away.
+const BEGINNER = /\b(student|intern|trainee|fresher|aspiring)\b/i;
+export function weakReason(row) {
+  if (row.verdict === 'no') return 'AI says no';
+  // The headline only: "intern" or "student" in the text below may be years old.
+  if (BEGINNER.test(String(row.title || ''))) return 'student or trainee';
+  if (!row.matched.length && row.verdict !== 'strong') return 'none of your skills seen';
+  return '';
+}
+
 // The same person under www / country domains, with or without a trailing slash.
 export const personId = (url) => String(url).toLowerCase().split(/[?#]/)[0].replace(/\/\/([a-z]{2,3}\.)?linkedin/, '//linkedin').replace(/\/+$/, '');
 

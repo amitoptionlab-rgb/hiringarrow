@@ -3,7 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { q, tx, HttpError } from './db.js';
 import multer from 'multer';
 import { parseJd, scoreCandidate, hasTerm } from './lib/jd.js';
-import { buildSourcing, buildStrings, defaultModes, isGeneral, searchPeople, searchGithub, headlineOf, learnedQueries, similarQueries, bestFirst } from './lib/sourcing.js';
+import { buildSourcing, buildStrings, defaultModes, isGeneral, searchPeople, searchGithub, headlineOf, learnedQueries, similarQueries, bestFirst, weakReason } from './lib/sourcing.js';
 import { config } from './config.js';
 import { askLlm } from './ai.js';
 import { JD_PROMPT, stripContacts, mergeAi } from './lib/jd-ai.js';
@@ -332,7 +332,7 @@ consultants.post('/source', sourceLimiter, async (req, res) => {
       })
         .then(async (r) => {
           const byUrl = new Map(marks.map((m) => [m.url, m.mark]));
-          const mark = ({ more, ...x }) => ({ ...x, mark: byUrl.get(x.url) || null });
+          const mark = ({ more, ...x }) => ({ ...x, mark: byUrl.get(x.url) || null, weak: weakReason(x) });
           out.linkedin = r.rows; out.live = r.ran; out.notes.push(...r.notes);
           out.hidden = r.hidden.map((x) => ({ ...mark(x), mark: 'wrong' }));
           if (!r.rows.length || !config.ai.baseUrl) { out.linkedin = r.rows.map(mark); return; }
