@@ -286,7 +286,9 @@ function refreshCount(now) {
       const f = form();
       const complete = ed.seg.rules.filter((r) => String(r.value).trim());
       const r = await api('/audience/preview', { method: 'POST', body: { list_id: f.list_id.value || null, segment: complete.length ? { match: ed.seg.match, rules: complete } : null, campaign_id: ed.id && ['sending', 'done'].includes(ed.status) ? ed.id : null } });
-      el.innerHTML = `<b>${num(r.count)}</b> <span>${r.count === 1 ? 'person' : 'people'} will receive this</span>${r.sample.length ? `<span class="muted small">e.g. ${r.sample.map(esc).join(', ')}</span>` : ''}`;
+      el.innerHTML = `<b>${num(r.count)}</b> <span>${r.count === 1 ? 'person' : 'people'} will receive this</span>${r.sample.length ? `<span class="muted small">e.g. ${r.sample.map(esc).join(', ')}</span>` : ''}${r.count ? '' : (complete.length || f.list_id.value)
+        ? '<span class="small">Your list or conditions leave nobody. New contacts have not opened anything yet, so "Engaged in the last days" leaves them out. <button type="button" class="ghost small" data-act="seg-clear">Send to all subscribed contacts</button></span>'
+        : '<span class="small">No subscribed contacts can receive this. <a href="#/contacts">Add contacts</a></span>'}`;
     } catch (e) { el.innerHTML = `<span class="muted small">${esc(e.message)}</span>`; }
   }, now ? 0 : 450);
 }
@@ -372,11 +374,13 @@ async function contacts() {
   const qs = new URLSearchParams({ page: cstate.page, status: cstate.status, q: cstate.q, verification: cstate.verification });
   const [data, lists] = await Promise.all([api('/contacts?' + qs), api('/lists')]);
   await shell('contacts', `<div class="head"><div><h1>Contacts</h1><p class="muted">${num(data.total)} ${cstate.status || 'total'}</p></div><div class="actions"><span class="muted small" id="vstatus"></span><button type="button" class="ghost" data-act="verify-contacts">Verify contacts</button></div></div>
-  <div class="panel"><h2>Import contacts</h2><p class="muted">Accepts CSV, Excel (.xlsx), TXT, JSON or VCF. Spreadsheets and CSV files should have an <code>email</code> column; plain text files can just list addresses. <code>first_name</code>, <code>last_name</code>, <code>tags</code> (comma separated) and any other columns are kept for personalisation and filtering. Invalid, disposable and previously unsubscribed addresses are skipped.</p>
-  <form data-form="import"><div class="row"><label>Contacts file<input type="file" name="file" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.json,.vcf,text/csv,text/plain" required></label>
+  <div class="panel"><h2>Add contacts</h2><p class="muted">Paste email addresses, or choose a file. Invalid, disposable and previously unsubscribed addresses are skipped.</p>
+  <form data-form="import"><label>Paste email addresses<textarea name="pasted" rows="3" placeholder="one@company.com, two@company.com"></textarea></label>
+  <div class="row"><label>Or choose a file (CSV, Excel, TXT, JSON, VCF)<input type="file" name="file" accept=".csv,.tsv,.txt,.xlsx,.xlsm,.json,.vcf,text/csv,text/plain"></label>
   <label>Add to list<select name="list_id"><option value="">No list</option>${lists.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select></label></div>
   <label style="display:flex;gap:10px;align-items:flex-start"><input type="checkbox" name="consent" value="true" style="width:auto;margin-top:5px" required><span>These people agreed to receive email from me. I can show when and how they agreed.</span></label>
-  <button>Import contacts</button><div id="imp" style="margin-top:12px"></div></form></div>
+  <p class="muted small">A file needs an <code>email</code> column. <code>first_name</code>, <code>last_name</code> and <code>tags</code> are kept for personalisation and filtering.</p>
+  <button>Add contacts</button><div id="imp" style="margin-top:12px"></div></form></div>
   <div class="panel"><h2>Tag a group</h2><p class="muted">Add a tag to everyone on a list. Tags can start journeys and drive filters.</p><form data-form="tagaud" class="actions"><select name="list_id" style="max-width:220px;margin:0"><option value="">All subscribed contacts</option>${lists.map((l) => `<option value="${l.id}">${esc(l.name)}</option>`).join('')}</select><input name="tag" placeholder="tag, e.g. vip" required style="max-width:200px;margin:0"><button class="ghost">Add tag</button></form></div>
   <div class="panel"><h2>Lists</h2>${lists.length ? `<div class="tablewrap"><table><thead><tr><th>List</th><th class="n">Subscribers</th><th>Public signup page (asks to confirm by email)</th></tr></thead><tbody>${lists.map((l) => `<tr><td>${esc(l.name)}</td><td class="n">${num(l.subscribers)}</td><td><code>${esc(l.subscribe_url)}</code></td></tr>`).join('')}</tbody></table></div>` : ''}
   <form data-form="list" class="actions" style="margin-top:12px"><input name="name" placeholder="New list name, e.g. Newsletter" required style="max-width:300px;margin:0"><button class="ghost">Create list</button></form></div>
@@ -1153,6 +1157,7 @@ document.addEventListener('click', (ev) => {
   if (act === 'mode') return setMode(t.dataset.m);
   if (act === 'device') { $('#fw').classList.toggle('mobile', t.dataset.d === 'mobile'); return; }
   if (act === 'seg-add') { ed.seg.rules.push({ field: 'engaged_within', value: '' }); renderSeg(); return; }
+  if (act === 'seg-clear') { ed.seg.rules = []; form().list_id.value = ''; renderSeg(); refreshCount(true); return setDirty(true); }
   if (act === 'seg-del') { ed.seg.rules.splice(+t.dataset.i, 1); renderSeg(); refreshCount(); return setDirty(true); }
   if (act === 'start-design') { ed.html = newDesign(t.dataset.tpl); mountDesign(); return setDirty(true); }
   if (act === 'use-managed') { const f = form(); f.from_email.value = me.managed_sender; if (!f.reply_to.value.trim()) f.reply_to.value = me.email; f.from_email.dispatchEvent(new Event('input', { bubbles: true })); return setDirty(true); }
@@ -1189,7 +1194,13 @@ document.addEventListener('submit', async (ev) => {
     else if (kind === 'domain') { await api('/domains', { method: 'POST', body: val }); render(); }
     else if (kind === 'cfilter') { cstate = { page: 1, status: val.status, q: val.q, verification: val.verification }; render(); }
     else if (kind === 'import') {
-      const r = await api('/contacts/import', { method: 'POST', form: new FormData(f) });
+      const fd = new FormData(f);
+      const pasted = String(fd.get('pasted') || '').trim(), hasFile = !!f.file.files.length;
+      fd.delete('pasted');
+      if (!pasted && !hasFile) throw new Error('Paste an email address or choose a file.');
+      if (pasted && hasFile) throw new Error('Use either the paste box or a file, not both.');
+      if (pasted) fd.set('file', new Blob([pasted.split(/[\s,;<>]+/).filter((x) => x.includes('@')).join('\n')], { type: 'text/plain' }), 'pasted.txt');
+      const r = await api('/contacts/import', { method: 'POST', form: fd });
       $('#imp').innerHTML = `<p><b>${num(r.added)}</b> added, ${num(r.updated)} updated, ${num(r.duplicates)} duplicates, <b>${num(r.rejected)}</b> skipped.</p>${r.rejected_sample.length ? `<p class="muted">Skipped: ${r.rejected_sample.map((x) => esc(x.email) + ' (' + esc(x.reason) + ')').join(', ')}</p>` : ''}`;
       toast('Import finished.');
     }
