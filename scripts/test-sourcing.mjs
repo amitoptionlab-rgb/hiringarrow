@@ -1,4 +1,4 @@
-import { buildSourcing, searchLinkedin, searchGithub } from '../src/lib/sourcing.js';
+import { buildSourcing, buildStrings, searchPeople, searchLinkedin, searchGithub } from '../src/lib/sourcing.js';
 let failed = 0;
 const check = (name, ok, extra) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '   -> ' + JSON.stringify(extra)}`); if (!ok) failed++; };
 const s = buildSourcing({ titles: ['java developer'], skills: ['java', 'spring boot'], location: 'Dallas' });
@@ -20,4 +20,26 @@ check('only profile URLs, best first', li.length === 2 && li[0].url.endsWith('/t
 const gh = await searchGithub('x', '', fake({ items: [{ login: 'abc', html_url: 'https://github.com/abc' }, { login: 'bad', html_url: 'javascript:alert(1)' }] }));
 check('only github profile URLs', gh.length === 1, gh);
 check('rate limit message', await searchGithub('x', '', fake({}, false, 403)).then(() => false, (e) => /limit/.test(e.message)));
+const jd = { skills: ['teamcenter', 'substance compliance', 'active workspace', 'bmide', 'java', 'kotlin'], nice: ['rac'], any: [['java', 'kotlin']],
+  aliases: { teamcenter: ['siemens teamcenter', 'tcua'], 'active workspace': ['aws teamcenter'] }, location: 'Dallas, TX' };
+const plan = buildStrings(jd);
+check('several skill strings', plan.strings.length === 4 && new Set(plan.strings.map((x) => x.query)).size === 4, plan.strings);
+check('every string has the main skill', plan.strings.every((x) => x.keywords.includes('teamcenter')), plan.strings);
+check('inside Brave limits', plan.strings.every((x) => x.query.length <= 400 && x.query.split(/\s+/).length <= 50), plan.strings);
+check('or group is one requirement', plan.groups.some((g) => g.label === 'java or kotlin'), plan.groups);
+check('one skill still works', buildStrings({ skills: ['java'] }).strings.length === 1);
+check('no skills, no strings', !buildStrings({}).strings.length);
+const long = buildStrings({ skills: Array.from({ length: 6 }, (_, i) => `very long product module name ${i}`), location: 'Dallas, TX' });
+check('long names are trimmed to fit', long.strings.every((x) => x.query.length <= 400), long.strings);
+let calls = 0;
+const pages = async () => ({ ok: true, json: async () => ({ web: { results: calls++ ? [
+  { url: 'https://www.linkedin.com/in/best/', title: 'Engineer', description: 'Substance Compliance, Active Workspace' },
+] : [
+  { url: 'https://www.linkedin.com/in/weak', title: 'Analyst', description: 'Java' },
+  { url: 'https://www.linkedin.com/in/best', title: 'PLM', description: 'Siemens Teamcenter' },
+  { url: 'https://www.linkedin.com/in/hr', title: 'Technical Recruiter', description: 'Teamcenter' },
+] } }) });
+const found = await searchPeople(plan, 'k', { fetchFn: pages, wait: 0 });
+check('merged, ranked, recruiters removed', found.rows.length === 2 && found.rows[0].url.includes('/best') && found.rows[0].matched.length === 3 && found.rows[0].found_by === 4, found.rows);
+check('a failed search is reported', (await searchPeople(plan, 'k', { fetchFn: fake({}, false, 429), wait: 0 })).notes.length === 4);
 process.exit(failed ? 1 : 0);

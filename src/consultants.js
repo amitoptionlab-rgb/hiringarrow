@@ -3,7 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { q, tx, HttpError } from './db.js';
 import multer from 'multer';
 import { parseJd, scoreCandidate, hasTerm } from './lib/jd.js';
-import { buildSourcing, searchLinkedin, searchGithub } from './lib/sourcing.js';
+import { buildSourcing, buildStrings, searchPeople, searchGithub } from './lib/sourcing.js';
 import { config } from './config.js';
 import { askLlm } from './ai.js';
 import { JD_PROMPT, stripContacts, mergeAi } from './lib/jd-ai.js';
@@ -240,23 +240,26 @@ consultants.post('/match', searchLimiter, async (req, res) => {
     available_soon: (x, y) => n(x.available_from && +new Date(x.available_from), 0) - n(y.available_from && +new Date(y.available_from), 0) || y.score - x.score,
   };
   scored = scored.sort(Object.hasOwn(SORTS, b.sort) ? SORTS[b.sort] : SORTS.best).slice(0, 25);
-  res.json({ skills_used: sk, jd, titles_found: jd.titles, capped: rows.length === CAP, skill_aliases: Object.fromEntries(sk.map((s) => [s, Object.hasOwn(SKILLS, s) ? SKILLS[s] : []])), rows: scored.map(view) });
+  res.json({ skills_used: sk, jd, titles_found: jd.titles, capped: rows.length === CAP, skill_aliases: Object.fromEntries(sk.map((s) => [s, Object.hasOwn(dict, s) ? dict[s] : []])), rows: scored.map(view) });
 });
 
 // ---------- profiles outside our database ----------
 // Live API calls can cost money, so they need an approved account and have a tighter limit.
 const sourceLimiter = limiter(20, 60 * 60 * 1000, 'Too many outside searches. Try again in an hour.');
 consultants.post('/source', sourceLimiter, async (req, res) => {
-  const s = buildSourcing(req.body || {}, SKILLS);
-  if (!s.skills.length) bad('Choose at least one skill.');
-  const out = { links: s.links, linkedin: null, github: null, notes: [] };
+  const b = req.body || {};
+  const s = buildSourcing(b, SKILLS);
+  const plan = buildStrings(b);
+  if (!plan.strings.length) bad('Choose at least one skill.');
+  const out = { strings: plan.strings, links: s.links.filter((l) => !l.label.startsWith('LinkedIn')), linkedin: null, github: null, notes: [] };
   if (await canSeeOthers(req)) {
-    const run = async (name, fn) => { try { out[name] = await fn(); } catch (e) { out.notes.push(`${name}: ${e.message}`); } };
     await Promise.all([
-      config.braveKey && run('linkedin', () => searchLinkedin(s.queries.linkedin, s.skills, config.braveKey, fetch, String(req.body?.location || '').split(',')[0].trim())),
-      s.queries.github && run('github', () => searchGithub(s.queries.github, config.githubToken)),
+      config.braveKey && searchPeople(plan, config.braveKey, { city: String(b.location || '').split(',')[0].trim() })
+        .then((r) => { out.linkedin = r.rows; out.notes.push(...r.notes); }),
+      s.queries.github && searchGithub(s.queries.github, config.githubToken)
+        .then((r) => { out.github = r; }, (e) => { out.notes.push(`github: ${e.message}`); }),
     ]);
-    if (!config.braveKey) out.notes.push('LinkedIn results inside the app are off (BRAVE_API_KEY not set). Use the X-ray link.');
+    if (!config.braveKey) out.notes.push('LinkedIn results inside the app are off (BRAVE_API_KEY not set). Use the links under each string.');
   } else out.notes.push('Results inside the app need an approved account. The links work now.');
   res.json(out);
 });
