@@ -36,7 +36,10 @@ export function findLocation(text) {
   const all = String(text || '').replace(/\r/g, '');
   const labelled = LABEL.exec(all)?.[1];
   if (labelled) return inLine(labelled, true);
-  return inLine(all.split(SIGNATURE)[0], false);
+  const body = all.split(SIGNATURE)[0];
+  // "our client in Charlotte NC": no comma, so require "in" or "at" and an upper case state.
+  const loose = /\b(?:in|at) ([A-Z][a-z]+(?: [A-Z][a-z]+){0,2} [A-Z]{2})\b/.exec(body)?.[1];
+  return inLine(body, false) || (loose ? inLine(loose, true) : null);
 }
 
 // "Dallas, TX" -> the ways LinkedIn writes that place.
