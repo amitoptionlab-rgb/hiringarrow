@@ -5,6 +5,7 @@ import { q, HttpError } from './db.js';
 import { RULES, segmentSql } from './lib/segment.js';
 import { subjectChecks } from './lib/preflight.js';
 import { subjectsLocal, draftLocal, segmentLocal } from './lib/ai-local.js';
+import { reserve, record } from './lib/ai-usage.js';
 import { toHtml, mk, DEFAULT_STYLE } from '../public/editor.js';
 
 // Writing help. Free by default: a built-in helper that needs no account and sends nothing anywhere.
@@ -14,8 +15,12 @@ export const aiRouter = express.Router();
 aiRouter.use(rateLimit({ windowMs: 3600e3, limit: 60, keyGenerator: (req) => req.user.tid, standardHeaders: true, legacyHeaders: false, validate: false,
   handler: (req, res) => res.status(429).json({ error: 'Writing help limit reached for this hour. Try again later.' }) }));
 
-export async function askLlm(system, user) {
+// meta = { tenantId, feature }: the call is checked against the limits and its cost recorded.
+export async function askLlm(system, user, meta) {
   const { baseUrl, model, key } = config.ai;
+  const id = meta && await reserve(meta.tenantId, meta.feature);
+  const used = { input: 0, output: 0, ok: false };
+  try {
   const r = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST', signal: AbortSignal.timeout(45_000),
     headers: { 'content-type': 'application/json', ...(key && { authorization: `Bearer ${key}` }) },
@@ -23,12 +28,21 @@ export async function askLlm(system, user) {
     body: JSON.stringify({ model, ...(!baseUrl.includes('anthropic.com') && { temperature: 0.7 }), messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }),
   });
   if (!r.ok) throw new Error(`model answered ${r.status}`);
-  const text = (await r.json()).choices?.[0]?.message?.content || '';
+  const data = await r.json();
+  const text = data.choices?.[0]?.message?.content || '';
+  // Rough estimate (4 characters per token) when the endpoint reports no usage.
+  used.input = data.usage?.prompt_tokens ?? Math.ceil((system.length + user.length) / 4);
+  used.output = data.usage?.completion_tokens ?? Math.ceil(text.length / 4);
   const m = /\{[\s\S]*\}/.exec(text);
   if (!m) throw new Error('no JSON in model reply');
-  return JSON.parse(m[0]);
+  const out = JSON.parse(m[0]);
+  used.ok = true;
+  return out;
+  } finally {
+    if (id) await record(id, used).catch((e) => console.warn('[ai] usage not saved:', e.message));
+  }
 }
-const viaModel = async (system, user) => { if (!config.ai.baseUrl) return null; try { return await askLlm(system, user); } catch (e) { console.warn('[ai] model unavailable, using built-in helper:', e.message); return null; } };
+const viaModel = async (system, user, tenantId) => { if (!config.ai.baseUrl) return null; try { return await askLlm(system, user, { tenantId, feature: 'writing' }); } catch (e) { console.warn('[ai] model unavailable, using built-in helper:', e.message); return null; } };
 const clip = (s, n) => String(s ?? '').trim().slice(0, n);
 const RULES_TEXT = 'Allowed fields: engaged_within (days), inactive_for (days), added_within (days), tag_has, tag_not, domain_is, custom_equals ("field=value"), custom_contains, opened_campaign, clicked_campaign, not_opened_campaign (campaign id).';
 const STYLE_RULES = 'Write honestly for the actual content. No ALL CAPS, at most one exclamation mark, no words like free, winner, urgent, act now, guaranteed, no fake Re:/Fwd:. Never invent facts, prices, discounts or links.';
@@ -40,7 +54,7 @@ aiRouter.post('/assist', async (req, res) => {
 
   if (task === 'subjects') {
     const brief = clip(b.brief, 1500); if (!brief) throw new HttpError(400, 'Describe what the email is about.');
-    const out = await viaModel(`TASK:subjects You write email subject lines for small businesses in India. ${STYLE_RULES} Each line is at most 60 characters. Match the language of the brief (Hinglish is fine). Reply with JSON only: {"subjects":["","","","",""]}`, `Tone: ${clip(b.tone, 40) || 'friendly'}\nEmail is about: ${brief}`);
+    const out = await viaModel(`TASK:subjects You write email subject lines for small businesses in India. ${STYLE_RULES} Each line is at most 60 characters. Match the language of the brief (Hinglish is fine). Reply with JSON only: {"subjects":["","","","",""]}`, `Tone: ${clip(b.tone, 40) || 'friendly'}\nEmail is about: ${brief}`, T);
     let list = (Array.isArray(out?.subjects) ? out.subjects : []).map((s) => clip(s, 150)).filter(Boolean).slice(0, 5);
     if (!list.length) list = subjectsLocal(brief, clip(b.tone, 40) || 'friendly');
     return res.json({ subjects: list.map((text) => { const c = subjectChecks(text); return { text, ok: !c.errors.length && c.score < 3, note: c.errors[0] || c.warnings[0] || '' }; }) });
@@ -49,7 +63,7 @@ aiRouter.post('/assist', async (req, res) => {
   if (task === 'draft') {
     const brief = clip(b.brief, 2000); if (!brief) throw new HttpError(400, 'Describe the email you want.');
     const link = /^https?:\/\/\S+$/i.test(clip(b.button_url, 500)) ? clip(b.button_url, 500) : '';
-    let out = await viaModel(`TASK:draft You write short marketing emails for small businesses in India. ${STYLE_RULES} Use {{first_name | there}} once in the greeting. Under 120 words. Reply with JSON only: {"subject":"","preheader":"","headline":"","paragraphs":["",""],"button_label":""}`, `Tone: ${clip(b.tone, 40) || 'friendly'}\nBrief: ${brief}`);
+    let out = await viaModel(`TASK:draft You write short marketing emails for small businesses in India. ${STYLE_RULES} Use {{first_name | there}} once in the greeting. Under 120 words. Reply with JSON only: {"subject":"","preheader":"","headline":"","paragraphs":["",""],"button_label":""}`, `Tone: ${clip(b.tone, 40) || 'friendly'}\nBrief: ${brief}`, T);
     const paragraphs = (Array.isArray(out?.paragraphs) ? out.paragraphs : []).map((p) => clip(p, 700)).filter(Boolean).slice(0, 5);
     if (!clip(out?.subject, 150) || !paragraphs.length) out = draftLocal({ brief, tone: clip(b.tone, 40) || 'friendly', buttonUrl: link });
     const paras = Array.isArray(out.paragraphs) ? out.paragraphs.map((p) => clip(p, 700)).filter(Boolean).slice(0, 5) : [];
@@ -72,7 +86,7 @@ aiRouter.post('/assist', async (req, res) => {
       try { segmentSql(seg, []); } catch { return null; }
       return seg;
     };
-    const out = await viaModel(`TASK:segment You turn a plain-language audience description into filter conditions. ${RULES_TEXT} Existing tags: ${JSON.stringify(tg.map((x) => x.v))}. Existing custom fields: ${JSON.stringify(fl.map((x) => x.v))}. Campaigns: ${JSON.stringify(camps)}. Reply with JSON only: {"match":"all"|"any","rules":[{"field":"","value":""}],"explanation":"one short sentence"}`, text);
+    const out = await viaModel(`TASK:segment You turn a plain-language audience description into filter conditions. ${RULES_TEXT} Existing tags: ${JSON.stringify(tg.map((x) => x.v))}. Existing custom fields: ${JSON.stringify(fl.map((x) => x.v))}. Campaigns: ${JSON.stringify(camps)}. Reply with JSON only: {"match":"all"|"any","rules":[{"field":"","value":""}],"explanation":"one short sentence"}`, text, T);
     const seg = valid(out);
     if (seg) return res.json({ segment: seg, explanation: clip(out.explanation, 300) });
     return res.json(segmentLocal(text, { tags: tg.map((x) => x.v), fields: fl.map((x) => x.v), camps }));

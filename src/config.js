@@ -15,7 +15,11 @@ export const config = {
   smtpUrl: e.SMTP_URL || '',
   smtpFallbackUrl: e.SMTP_URL_FALLBACK || '',      // second provider used when the first is down ('log' = test sink)
   // Writing help is free and built in. Optionally point it at any OpenAI-compatible endpoint (e.g. a local Ollama: http://localhost:11434/v1).
-  ai: { baseUrl: (e.AI_BASE_URL || '').replace(/\/$/, ''), model: e.AI_MODEL || 'llama3.1', key: e.AI_API_KEY || '' },
+  ai: { baseUrl: (e.AI_BASE_URL || '').replace(/\/$/, ''), model: e.AI_MODEL || 'llama3.1', key: e.AI_API_KEY || '',
+    dailyLimit: +(e.AI_DAILY_LIMIT || 50),           // model calls per company per day
+    monthlyBudget: +(e.AI_MONTHLY_BUDGET_USD || 20), // whole app, US dollars
+    priceIn: +(e.AI_PRICE_IN || 0.10),               // US dollars per million tokens (Claude Haiku 5.5, prompts up to 100k)
+    priceOut: +(e.AI_PRICE_OUT || 0.50) },
   braveKey: e.BRAVE_API_KEY || '',                  // optional: LinkedIn profile links inside JD match (paid search API)
   githubToken: e.GITHUB_TOKEN || '',                // optional: higher GitHub search limit; a token with no scopes is enough
   systemFrom: e.SYSTEM_FROM || 'no-reply@localhost',
