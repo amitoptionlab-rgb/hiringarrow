@@ -80,9 +80,11 @@ function authView(mode = 'login') {
 
 // ---------- shell ----------
 const NAV = [['overview', 'Overview'], ['campaigns', 'Campaigns'], ['automations', 'Automatic emails'], ['contacts', 'Contacts'], ['consultants', 'Consultants'], ['domains', 'Email domain'], ['plan', 'Plan'], ['settings', 'Settings']];
+const OWNER_PAGES = ['domains', 'plan', 'settings'];
+const isMember = () => me?.role === 'member';
 async function shell(route, html) {
   $('#app').innerHTML = `<div class="shell"><nav class="rail" aria-label="Main"><div class="brand">HiringArrow</div>
-    ${NAV.map(([k, l]) => `<a href="#/${k}" class="${route === k ? 'on' : ''}" ${route === k ? 'aria-current="page"' : ''}>${l}</a>`).join('')}
+    ${NAV.filter(([k]) => !isMember() || !OWNER_PAGES.includes(k)).map(([k, l]) => `<a href="#/${k}" class="${route === k ? 'on' : ''}" ${route === k ? 'aria-current="page"' : ''}>${l}</a>`).join('')}
     <div class="sp"></div><div class="tools"><button class="ghost small" data-act="palette">Search &amp; jump <span class="kbd">Ctrl K</span></button>
     <button class="ghost small" data-act="theme">${getTheme() === 'dark' ? 'Light mode' : 'Dark mode'}</button></div>
     <div class="who">${esc(me.name)}<br>${esc(me.email)}</div><button class="ghost" data-act="logout">Log out</button></nav>
@@ -107,6 +109,7 @@ function checklist(c) {
     [c.has_campaign, 'Create your first email', '#/campaigns/new', 'Pick a template and edit it.'],
     [c.has_sent, 'Send it', '#/campaigns', 'Send a test to yourself first.'],
   ];
+  if (isMember()) return '';   // setup steps are the owner's job
   const done = steps.filter((s) => s[0]).length;
   if (done === steps.length) return '';
   return `<div class="panel"><h2>Get ready to send <span class="muted" style="font-weight:400">· ${done} of ${steps.length} done</span></h2><div class="progress"><i style="width:${100 * done / steps.length}%"></i></div>
@@ -127,12 +130,12 @@ function dashPanels(d) {
     <div class="meters" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px">${stat('Total', d.contacts.total)}${stat('Subscribed', st.subscribed)}${stat('Unsubscribed', st.unsubscribed)}${stat('Bounced', st.bounced)}${stat('Complained', st.complained)}</div>
     <h3 style="margin-top:18px">Email verification</h3>${ver}
     ${unknown ? `<p class="muted">${num(unknown)} contacts are not verified yet. <a href="#/contacts">Verify contacts</a></p>` : ''}</div>
-  <div class="panel"><h2>Your plan <span class="muted" style="font-weight:400">· ${esc(d.plan.name)}</span></h2>
+  ${isMember() ? '' : `<div class="panel"><h2>Your plan <span class="muted" style="font-weight:400">· ${esc(d.plan.name)}</span></h2>
     <div class="meters">${meter('Contacts', d.contacts.total, d.plan.max_contacts, num, '')}${meter('Sending domains', d.domains.length, d.plan.max_domains, num, '')}${meter('Monthly emails', d.usage.month.used, d.usage.month.limit || d.plan.monthly_emails, num, '')}</div>
     <p class="muted">API keys: <b>${num(d.api_keys)}</b> · <a href="#/plan">Change plan</a></p></div>
   <div class="panel"><h2>Sending domains</h2>${d.domains.length ? `<div class="tablewrap"><table><thead><tr><th>Domain</th><th>SPF</th><th>DKIM</th><th>DMARC</th><th>Status</th></tr></thead><tbody>
     ${d.domains.map((x) => `<tr><td>${esc(x.domain)}</td><td>${tick(x.spf)}</td><td>${tick(x.dkim)}</td><td>${tick(x.dmarc)}</td><td>${x.verified ? 'Verified' : '<a href="#/domains">Finish setup</a>'}</td></tr>`).join('')}</tbody></table></div>`
-    : '<p class="muted">No domain yet. <a href="#/domains">Add your sending domain</a></p>'}</div>
+    : '<p class="muted">No domain yet. <a href="#/domains">Add your sending domain</a></p>'}</div>`}
   ${d.lists.length ? `<div class="panel"><h2>Lists</h2><div class="tablewrap"><table><thead><tr><th>List</th><th class="n">Subscribers</th></tr></thead><tbody>${d.lists.map((x) => `<tr><td>${esc(x.name)}</td><td class="n">${num(x.subscribers)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
 }async function overview() {
   const [s, camps, dash] = await Promise.all([api('/stats'), api('/campaigns'), api('/dashboard')]);
@@ -413,8 +416,8 @@ async function domains() {
   <div class="tablewrap"><table class="dnsrec"><thead><tr><th>Type</th><th>Name / Host</th><th>Value</th><th>Status</th></tr></thead><tbody>${[rec(d.ownership_record, known && r.owner, known), ...(d.dkim_records || []).map((x) => rec(x, known && r.dkim, known))].join('')}</tbody></table></div>
   ${(d.dkim_records || []).length ? '' : '<p class="muted">3 more records (CNAME) will appear here after you press the button below once.</p>'}
   <h2 style="margin-top:16px">Step 3 · Check</h2><div class="actions"><button data-act="dnscheck" data-id="${d.id}">I added them. Check now</button><button class="small danger ghost" data-act="deldomain" data-id="${d.id}">Remove domain</button></div></div>`; }).join('')}
-  <div class="panel"><h2>Optional, but better for inbox placement</h2>
-  <p>Add a <b>DMARC</b> record (TXT on <code>_dmarc.yourcompany.com</code>): <code>v=DMARC1; p=none; rua=mailto:dmarc@yourcompany.com</code>. After a few weeks of clean reports, change <code>p=none</code> to <code>p=quarantine</code>.</p></div>`);
+  <details class="panel"><summary>Advanced: better inbox placement (optional)</summary>
+  <p>Add a <b>DMARC</b> record (TXT on <code>_dmarc.yourcompany.com</code>): <code>v=DMARC1; p=none; rua=mailto:dmarc@yourcompany.com</code>. After a few weeks of clean reports, change <code>p=none</code> to <code>p=quarantine</code>.</p></details>`);
 }
 
 // ---------- plan & settings ----------
@@ -554,12 +557,15 @@ async function turnOn(btn) {
 
 // ---------- settings ----------
 async function settings() {
-  const keys = await api('/keys');
+  const [keys, people] = await Promise.all([api('/keys'), api('/team')]);
   const origin = location.origin;
   await shell('settings', `<div class="head"><div><h1>Settings</h1></div></div><div class="panel"><form data-form="tenant">
   <label>Company or brand name<input name="name" value="${esc(me.name)}" required></label>
   <label>Postal address <span class="muted">Shown in every email footer. Anti-spam laws require it, and campaigns will not send without it.</span><textarea name="postal_address" style="min-height:80px;font:inherit" placeholder="Street, city, PIN code, country">${esc(me.postal_address || '')}</textarea></label>
   <button>Save changes</button></form></div>
+  <div class="panel"><h2>Team</h2><p class="muted">Recruiters you invite can use campaigns, contacts and consultants. They cannot change the email domain, plan or settings.</p>
+  <div class="tablewrap"><table><thead><tr><th>Email</th><th>Role</th><th></th></tr></thead><tbody>${people.map((p) => `<tr><td>${esc(p.email)}</td><td>${esc(p.role)}${p.pending ? ' <span class="badge pending">invited</span>' : ''}</td><td class="n">${p.role === 'member' ? `${p.pending ? `<button class="small ghost" data-act="team-resend" data-id="${p.id}">Send again</button> ` : ''}<button class="small danger" data-act="team-del" data-id="${p.id}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
+  <form data-form="team" class="actions" style="margin-top:12px"><input name="email" type="email" placeholder="recruiter@yourcompany.com" required style="max-width:300px;margin:0"><button>Send invite</button></form></div>
   <div class="panel"><h2>API keys</h2><p class="muted">For your website, shop or app. A key can add contacts and send events that start journeys. Read-only keys can only look.</p>
   ${keys.length ? `<div class="tablewrap"><table><thead><tr><th>Name</th><th>Key</th><th>Access</th><th>Last used</th><th></th></tr></thead><tbody>${keys.map((k) => `<tr><td>${esc(k.name)}</td><td><code>${esc(k.prefix)}…</code></td><td><span class="badge ${k.scope === 'write' ? 'sending' : ''}">${k.scope === 'write' ? 'read &amp; write' : 'read only'}</span></td><td>${k.last_used_at ? whenTime(k.last_used_at) : 'never'}</td><td class="n"><button class="small danger" data-act="key-del" data-id="${k.id}">Revoke</button></td></tr>`).join('')}</tbody></table></div>` : ''}
   <form data-form="key" class="actions" style="margin-top:12px"><input name="name" placeholder="Key name, e.g. Website form" required style="max-width:260px;margin:0"><select name="scope" style="max-width:170px;margin:0"><option value="write">Read &amp; write</option><option value="read">Read only</option></select><button class="ghost">Create key</button></form></div>
@@ -586,8 +592,8 @@ async function openPalette() {
   const camps = await api('/campaigns').catch(() => []);
   const go = (h) => () => { location.hash = h; };
   pal.all = [
-    ...NAV.map(([k, l]) => ({ t: 'Go to ' + l, run: go('#/' + k) })),
-    { t: 'New campaign', run: go('#/campaigns/new') }, { t: 'Import contacts', run: go('#/contacts') }, { t: 'Add a sending domain', run: go('#/domains') },
+    ...NAV.filter(([k]) => !isMember() || !OWNER_PAGES.includes(k)).map(([k, l]) => ({ t: 'Go to ' + l, run: go('#/' + k) })),
+    { t: 'New campaign', run: go('#/campaigns/new') }, { t: 'Import contacts', run: go('#/contacts') }, ...(isMember() ? [] : [{ t: 'Add a sending domain', run: go('#/domains') }]),
     { t: getTheme() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode', run: () => { setTheme(getTheme() === 'dark' ? 'light' : 'dark'); render(); } },
     { t: 'Log out', run: logout },
     ...camps.slice(0, 12).map((c) => ({ t: 'Open: ' + c.name, s: c.status, run: go('#/campaigns/' + c.id) })),
@@ -614,7 +620,8 @@ async function render() {
   try {
     const first = !me; if (first) me = await api('/me');
     if (!first && $('#main')) skeleton();
-    const [route, arg] = (location.hash.replace(/^#\//, '') || 'overview').split('/');
+    let [route, arg] = (location.hash.replace(/^#\//, '') || 'overview').split('/');
+    if (isMember() && OWNER_PAGES.includes(route)) { route = 'overview'; history.replaceState(null, '', '#/overview'); }
     if (route === 'campaigns' && arg) {
       if (arg === 'new') return await campaignEditor('new');
       const c = await api('/campaigns/' + arg);
@@ -1252,6 +1259,8 @@ document.addEventListener('click', (ev) => {
   if (act === 'copy-text') { navigator.clipboard?.writeText(t.dataset.v || ''); return toast('Copied.'); }
   if (act === 'copy-key') { navigator.clipboard?.writeText($('#newkey').textContent); return toast('Copied.'); }
   if (act === 'logout') return logout();
+  if (act === 'team-resend') return done(async () => { await api('/team/' + id + '/resend', { method: 'POST' }); toast('Invite sent again.'); });
+  if (act === 'team-del') { if (!confirm('Remove this person? They will be logged out at once.')) return; return done(async () => { await api('/team/' + id, { method: 'DELETE' }); render(); }); }
   if (act === 'theme') { setTheme(getTheme() === 'dark' ? 'light' : 'dark'); return render(); }
   if (act === 'palette') return openPalette();
   if (act === 'pal-run') return palRun(+t.dataset.i);
@@ -1336,8 +1345,9 @@ document.addEventListener('submit', async (ev) => {
     } else if (kind === 'reset') {
       await api('/auth/reset', { method: 'POST', body: { token: f.dataset.token, password: val.password } });
       token = null; me = null; localStorage.removeItem('dk_token');
-      closeModal(); render(); toast('Password changed. Log in with the new one.');
-    } else if (kind === 'tenant') { await api('/tenant', { method: 'PATCH', body: val }); me = null; toast('Saved.'); render(); }
+      closeModal(); render.mode = 'login'; render(); toast('Password saved. Now log in.');
+    } else if (kind === 'team') { await api('/team', { method: 'POST', body: val }); toast('Invite sent.'); render(); }
+    else if (kind === 'tenant') { await api('/tenant', { method: 'PATCH', body: val }); me = null; toast('Saved.'); render(); }
     else if (kind === 'key') {
       const r = await api('/keys', { method: 'POST', body: val });
       modal(`<h2>Your new key</h2><p>Copy it now. For safety we only show it once.</p><pre class="code" id="newkey">${esc(r.key)}</pre><div class="actions"><button type="button" class="ghost" data-act="close">Done</button><button type="button" data-act="copy-key">Copy key</button></div>`);
@@ -1412,10 +1422,10 @@ document.addEventListener('submit', async (ev) => {
 
 // ---------- password reset link (/#reset=...) ----------
 function resetReturn() {
-  const m = location.hash.match(/^#reset=([\w.-]+)$/);
+  const m = location.hash.match(/^#(reset|invite)=([\w.-]+)$/);
   if (!m) return;
   history.replaceState(null, '', location.pathname);
-  modal(`<h2>Set a new password</h2><form data-form="reset" data-token="${esc(m[1])}"><label>New password<input name="password" type="password" required minlength="8" autocomplete="new-password"></label><div class="actions"><button>Save password</button></div></form>`);
+  modal(`<h2>${m[1] === 'invite' ? 'Join your team' : 'Set a new password'}</h2><form data-form="reset" data-token="${esc(m[2])}"><label>New password<input name="password" type="password" required minlength="8" autocomplete="new-password"></label><div class="actions"><button>Save password</button></div></form>`);
 }
 window.addEventListener('hashchange', resetReturn);
 resetReturn();
