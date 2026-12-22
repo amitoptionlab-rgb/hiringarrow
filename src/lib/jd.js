@@ -29,7 +29,7 @@ function sections(jd) {
 // Skills where knowing one makes learning another quicker. Partial credit only: the asked skill stays "missing".
 const RELATED = [['postgresql', 'mysql', 'sql server', 'oracle'], ['aws', 'azure', 'gcp'], ['react', 'angular', 'vue'],
   ['tableau', 'power bi', 'looker', 'qlik'], ['snowflake', 'redshift', 'bigquery'], ['jenkins', 'github actions']];
-const RELATED_CREDIT = 0.4, LISTED_ONLY = 0.7;
+const RELATED_CREDIT = 0.4, LISTED_ONLY = 0.7, LOCAL_ONLY_CAP = 30;
 
 // "Java or Kotlin", "AWS, Azure or GCP": any one of them is enough.
 function anyOf(text, skills, terms) {
@@ -62,7 +62,9 @@ export function parseJd(raw, dict, extraSkills = [], titleList = []) {
   const auth = [], authNo = [], engagement = [], engagementNo = [];
   for (const line of jd.split(/\n|(?<=[.!?;])\s+/)) {
     const neg = (re) => new RegExp(`\\b(?:no|not)\\b[^.;,]{0,25}(?:${re.source})`).test(line);
-    for (const [a, re] of AUTHS) if (re.test(line)) (neg(re) ? authNo : auth).push(a);
+    // "W2 or H1B transfer": H1B is also accepted, it is not the only visa allowed.
+    const alsoH1b = /\bw2\b\s*(?:or|and|\/|&)\s*h-?1-?b\b/.test(line);
+    for (const [a, re] of AUTHS) if (re.test(line) && !(a === 'H1B' && alsoH1b)) (neg(re) ? authNo : auth).push(a);
     for (const e of ['c2c', 'w2', '1099']) { const re = new RegExp(`\\b${e}\\b`); if (re.test(line)) (neg(re) ? engagementNo : engagement).push(e.toUpperCase()); }
   }
   const titleLine = /(?:job title|title|role|position)\s*[:\-–]\s*([^\n|,(]{3,60})/.exec(jd)?.[1]?.trim();
@@ -79,7 +81,7 @@ export function parseJd(raw, dict, extraSkills = [], titleList = []) {
   }
   // "$60/hr", "$55-60/hr", "55/hr to 65/hr". The "$" is optional because "/hr" already says it is pay.
   const pay = /(?<![\d.,])(\d{2,3})(?:\s?(?:\/|per )\s?(?:hr|hour))?(?:\s?(?:-|–|to)\s?\$?\s?(\d{2,3}))?\s?(?:\/|per )\s?(?:hr\b|hour)/.exec(jd);
-  const rate = pay ? { min: +pay[1], max: +(pay[2] || pay[1]) } : null;
+  const rate = pay ? { min: +pay[1], max: +(pay[2] || pay[1]), bill: /\bbill(?:ing)? rate\b/.test(jd) } : null;
   const duration = /\bduration\s*[:\-–]\s*([^\n|]{2,30})/.exec(jd)?.[1]?.trim() || null;
   const AREA = '(banking|healthcare|insurance|retail|telecom|pharma|financial services|capital markets)';
   const domain = (new RegExp(`\\b${AREA}\\s+(?:domain|industry)`).exec(jd) || new RegExp(`\\b(?:domain|industry)\\s*[:\\-–]\\s*${AREA}`).exec(jd))?.[1] || null;
@@ -89,7 +91,7 @@ export function parseJd(raw, dict, extraSkills = [], titleList = []) {
   const location = findLocation(raw);
   // Things a recruiter should get from the client before calling anyone.
   const ask = [!must.length && 'must-have skills', !location && mode !== 'remote' && 'location', !mode && 'onsite or remote',
-    !rate && 'rate', !auth.length && !authNo.length && 'visa', !years.length && 'years of experience'].filter(Boolean);
+    !rate && 'rate', !auth.length && !authNo.length && !/\bh-?1-?b\b/.test(jd) && 'visa', !years.length && 'years of experience'].filter(Boolean);
   return {
     rate, duration, domain, local_only, onsite_days: days || null, ask,
     skill_years, location,
@@ -165,7 +167,10 @@ export function scoreCandidate(c, jd, dict, now = new Date()) {
     else if (!near) flags.push(`${distance} miles from ${place}${c.relocate ? ', open to relocate' : ''}`);
   }
   if (jd.local_only && distance !== null && distance > 50) flags.push('JD asks for local candidates only');
-  if (jd.rate && c.rate_usd_hr != null && Number(c.rate_usd_hr) > jd.rate.max) flags.push(`Rate $${Number(c.rate_usd_hr)}/hr is above JD $${jd.rate.max}/hr`);
+  const ownRate = c.rate_usd_hr == null ? null : Number(c.rate_usd_hr);
+  // A bill rate is what the client pays, so a consultant asking the same amount leaves no margin.
+  if (jd.rate?.bill && ownRate >= jd.rate.max) flags.push(`Rate $${ownRate}/hr leaves no margin under bill rate $${jd.rate.max}/hr`);
+  else if (jd.rate && ownRate > jd.rate.max) flags.push(`Rate $${ownRate}/hr is above JD $${jd.rate.max}/hr`);
   if (jd.domain && resume && !hasTerm(resume, jd.domain)) flags.push(`${jd.domain} domain not seen in resume`);
   flags.push(...shortSkills);
   if (related.length) flags.push(`Related skill only: ${related.join(', ')}`);
@@ -180,7 +185,8 @@ export function scoreCandidate(c, jd, dict, now = new Date()) {
   const all = [...m, ...n];
   const total = parts.reduce((a, [w]) => a + w, 0);
   return {
-    score: total ? Math.round(parts.reduce((a, [w, v]) => a + w * v, 0) / total * 100) : 0,
+    // "Local only" is a hard condition: a far candidate never ranks as a good fit.
+    score: Math.min(jd.local_only && distance > 50 ? LOCAL_ONLY_CAP : 100, total ? Math.round(parts.reduce((a, [w, v]) => a + w * v, 0) / total * 100) : 0),
     matched_skills: all.filter(([, v]) => v).map(([s]) => s),
     resume_only: all.filter(([s, v]) => v && where(s) === 0.8).map(([s]) => s),
     evidence, distance_miles: distance,
