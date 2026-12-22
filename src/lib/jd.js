@@ -25,6 +25,20 @@ function sections(jd) {
   return { must: must.join('\n'), nice: nice.join('\n') };
 }
 
+// Skills where knowing one makes learning another quicker. Partial credit only: the asked skill stays "missing".
+const RELATED = [['postgresql', 'mysql', 'sql server', 'oracle'], ['aws', 'azure', 'gcp'], ['react', 'angular', 'vue'],
+  ['tableau', 'power bi', 'looker', 'qlik'], ['snowflake', 'redshift', 'bigquery'], ['jenkins', 'github actions']];
+const RELATED_CREDIT = 0.4, LISTED_ONLY = 0.7;
+
+// "Java or Kotlin", "AWS, Azure or GCP": any one of them is enough.
+function anyOf(text, skills, terms) {
+  const found = skills.flatMap((k, i) => (terms.get(k) || [k]).map((t) => [t, i])).sort((a, b) => b[0].length - a[0].length);
+  let marked = text;
+  for (const [t, i] of found) marked = marked.replace(new RegExp(`(?<![a-z0-9+#.])${reEsc(t)}(?![a-z0-9+#]|\\.[a-z0-9])`, 'g'), `§${i}§`);
+  return [...marked.matchAll(/§\d+§(?:[ \t]*,[ \t]*§\d+§)*[ \t]*,?[ \t]*\bor\b[ \t]*§\d+§/g)]
+    .map((m) => [...new Set([...m[0].matchAll(/§(\d+)§/g)].map((x) => skills[+x[1]]))]).filter((g) => g.length > 1);
+}
+
 export function parseJd(raw, dict, extraSkills = [], titleList = []) {
   const jd = String(raw || '').toLowerCase();
   const { must: mustText, nice: niceText } = sections(jd);
@@ -63,7 +77,7 @@ export function parseJd(raw, dict, extraSkills = [], titleList = []) {
   }
   return {
     skill_years, location: findLocation(raw),
-    must, nice, titles, min_exp: years.length ? Math.max(...years) : null,
+    must, nice, any: anyOf(mustText, must, terms), titles, min_exp: years.length ? Math.max(...years) : null,
     work_auth: [...new Set(auth)], work_auth_excluded: [...new Set(authNo)],
     engagement: [...new Set(engagement)], engagement_excluded: [...new Set(engagementNo)],
     mode: /\bhybrid\b/.test(jd) ? 'hybrid' : /\bon-?site\b/.test(jd) ? 'onsite' : /\bremote\b/.test(jd) ? 'remote' : null,
@@ -79,12 +93,16 @@ export function scoreCandidate(c, jd, dict, now = new Date()) {
   const where = (k) => { const t = [k, ...(dict[k] || [])]; return t.some((x) => tags.has(x)) ? 1 : t.some((x) => hasTerm(resume, x)) ? 0.8 : 0; };
   const blocks = jobBlocks(c.resume_text, now);
   const thisMonth = now.getFullYear() * 12 + now.getMonth();
-  const evidence = {}, shortSkills = [], oldSkills = [];
+  const evidence = {}, shortSkills = [], oldSkills = [], listedOnly = [];
   // Dated jobs lower a skill that is old or too short. A resume without dates is not penalised.
   const value = (k) => {
     const base = where(k);
     const u = base && usage(blocks, (text) => [k, ...(dict[k] || [])].some((t) => hasTerm(text, t)));
-    if (!u) return base;
+    if (!u) {
+      // Dated jobs exist but none mentions the skill: it may be a keyword in a skills list.
+      if (base && blocks.length) { listedOnly.push(k); return base * LISTED_ONLY; }
+      return base;
+    }
     evidence[k] = { years: u.years, last: u.last };
     const idle = (thisMonth - u.monthsAgoEnd) / 12;
     if (idle > 2) oldSkills.push(`${k} (last used ${u.last})`);
@@ -95,7 +113,23 @@ export function scoreCandidate(c, jd, dict, now = new Date()) {
   const hits = (list) => list.map((s) => [s, value(s)]);
   const m = hits(jd.must), n = hits(jd.nice), parts = [];
   const cover = (h) => h.reduce((a, [, v]) => a + v, 0) / h.length;
-  if (m.length) parts.push([60, cover(m)]);
+  // An "A or B" group counts as one requirement, scored by the best skill in it.
+  const related = [], need = [], grouped = new Set();
+  const valueOf = new Map(m);
+  for (const g of jd.any || []) {
+    const h = g.filter((s) => valueOf.has(s) && !grouped.has(s));
+    if (h.length < 2) continue;
+    h.forEach((s) => grouped.add(s));
+    need.push([h.join(' or '), Math.max(...h.map((s) => valueOf.get(s)))]);
+  }
+  need.push(...m.filter(([s]) => !grouped.has(s)).map((x) => [...x]));
+  for (const item of need) {
+    if (item[1] || item[0].includes(' or ')) continue;
+    const other = RELATED.find((g) => g.includes(item[0]))?.find((x) => x !== item[0] && where(x));
+    if (other) { related.push(`${other} (JD asks ${item[0]})`); item[1] = RELATED_CREDIT; }
+  }
+  const has = new Set(m.filter(([, v]) => v).map(([s]) => s));
+  if (need.length) parts.push([60, cover(need)]);
   if (n.length) parts.push([m.length ? 15 : 60, cover(n)]);
   const exp = c.experience_yrs == null ? null : Number(c.experience_yrs);
   if (jd.min_exp) parts.push([15, exp == null ? 0 : Math.min(1, exp / jd.min_exp)]);
@@ -115,6 +149,8 @@ export function scoreCandidate(c, jd, dict, now = new Date()) {
     else if (!near) flags.push(`${distance} miles from ${place}${c.relocate ? ', open to relocate' : ''}`);
   }
   flags.push(...shortSkills);
+  if (related.length) flags.push(`Related skill only: ${related.join(', ')}`);
+  if (listedOnly.length) flags.push(`Listed but not shown in any job: ${listedOnly.join(', ')}`);
   if (oldSkills.length) flags.push(`Not used recently: ${oldSkills.join(', ')}`);
   if (jd.min_exp && (exp == null || exp < jd.min_exp)) flags.push(exp == null ? `Experience not set (JD asks ${jd.min_exp}+)` : `${exp} yrs, JD asks ${jd.min_exp}+`);
   if (c.work_auth && (jd.work_auth_excluded.includes(c.work_auth) || (jd.work_auth.length && !jd.work_auth.includes(c.work_auth)))) flags.push(`JD work authorization does not include ${c.work_auth}`);
@@ -129,7 +165,7 @@ export function scoreCandidate(c, jd, dict, now = new Date()) {
     matched_skills: all.filter(([, v]) => v).map(([s]) => s),
     resume_only: all.filter(([s, v]) => v && where(s) === 0.8).map(([s]) => s),
     evidence, distance_miles: distance,
-    missing_must: m.filter(([, v]) => !v).map(([s]) => s),
+    missing_must: need.filter(([s]) => !s.split(' or ').some((x) => has.has(x))).map(([s]) => s),
     flags,
   };
 }

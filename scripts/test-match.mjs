@@ -31,4 +31,14 @@ check('near beats far', near.score > far.score && near.distance_miles < 50 && fa
 check('short skill flagged', near.flags.some((f) => f.startsWith('aws: ')), near.flags);
 check('old skill flagged', near.flags.some((f) => f.includes('kafka (last used 2021)')) && !near.flags.some((f) => f.includes('java (last')) && scoreCandidate({ ...base, resume_text: 'Jan 2015 - Jan 2019\nKafka', skills: ['kafka'] }, jd, dict, now).flags.some((f) => f.includes('last used 2019')), near.flags);
 check('remote JD ignores distance', scoreCandidate(base, parseJd('Remote. Java. Client in Dallas, TX', dict), dict, now).distance_miles === null);
+const d2 = { java: [], kotlin: [], postgresql: ['postgres'], mysql: [], aws: [], azure: [], gcp: [] };
+const orJd = parseJd('Required: Java or Kotlin. PostgreSQL. AWS, Azure or GCP.', d2);
+check('or groups read', orJd.any.length === 2 && orJd.any[1].length === 3, orJd.any);
+const r2 = scoreCandidate({ skills: ['java', 'mysql', 'azure'] }, orJd, d2, now);
+check('one of a group is enough', r2.missing_must.join() === 'postgresql', r2.missing_must);
+check('related skill gets part credit', r2.flags.some((f) => f.startsWith('Related skill only: mysql')) && r2.score > scoreCandidate({ skills: ['java', 'azure'] }, orJd, d2, now).score, r2);
+const kj = parseJd('Required: Kafka.', dict);
+const used = scoreCandidate({ resume_text: 'Jan 2022 - Present\nBuilt Kafka pipelines' }, kj, dict, now);
+const listed = scoreCandidate({ skills: ['kafka'], resume_text: 'Jan 2022 - Present\nSupport work' }, kj, dict, now);
+check('used in a job beats listed only', used.score > listed.score && listed.flags.some((f) => f.startsWith('Listed but')), [used.score, listed.score]);
 process.exit(failed ? 1 : 0);
