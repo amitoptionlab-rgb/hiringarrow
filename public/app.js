@@ -81,10 +81,21 @@ function authView(mode = 'login') {
 // ---------- shell ----------
 const NAV = [['overview', 'Overview'], ['campaigns', 'Campaigns'], ['automations', 'Automatic emails'], ['contacts', 'Contacts'], ['consultants', 'Consultants'], ['domains', 'Email domain'], ['plan', 'Plan'], ['settings', 'Settings']];
 const OWNER_PAGES = ['domains', 'plan', 'settings'];
+const ICONS = {
+  overview: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+  campaigns: 'M3 11l18-8-8 18-2-8z',
+  automations: 'M13 2L4 14h7l-1 8 9-12h-7z',
+  contacts: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21a7 7 0 0114 0M16 4a4 4 0 010 7M18 14a7 7 0 014 7',
+  consultants: 'M4 7h16v13H4zM9 7V4h6v3M4 12h16',
+  domains: 'M3 5h18v14H3zM3 6l9 7 9-7',
+  plan: 'M3 6h18v12H3zM3 10h18',
+  settings: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4',
+};
+const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[k]}"/></svg>`;
 const isMember = () => me?.role === 'member';
 async function shell(route, html) {
   $('#app').innerHTML = `<div class="shell"><nav class="rail" aria-label="Main"><div class="brand">HiringArrow</div>
-    ${NAV.filter(([k]) => !isMember() || !OWNER_PAGES.includes(k)).map(([k, l]) => `<a href="#/${k}" class="${route === k ? 'on' : ''}" ${route === k ? 'aria-current="page"' : ''}>${l}</a>`).join('')}
+    ${NAV.filter(([k]) => !isMember() || !OWNER_PAGES.includes(k)).map(([k, l]) => `${k === 'domains' ? '<hr>' : ''}<a href="#/${k}" class="${route === k ? 'on' : ''}" ${route === k ? 'aria-current="page"' : ''}>${icon(k)}${l}</a>`).join('')}
     <div class="sp"></div><div class="tools"><button class="ghost small" data-act="palette">Search &amp; jump <span class="kbd">Ctrl K</span></button>
     <button class="ghost small" data-act="theme">${getTheme() === 'dark' ? 'Light mode' : 'Dark mode'}</button></div>
     <div class="who">${esc(me.name)}<br>${esc(me.email)}</div><button class="ghost" data-act="logout">Log out</button></nav>
@@ -556,16 +567,21 @@ async function turnOn(btn) {
 }
 
 // ---------- settings ----------
+let stab = 'company';
+const STABS = [['company', 'Company'], ['team', 'Team'], ['developers', 'Developers']];
+const ROLE_NAMES = { owner: 'Owner', admin: 'Admin', member: 'Recruiter' };
 async function settings() {
-  const [keys, people] = await Promise.all([api('/keys'), api('/team')]);
+  const [keys, people] = await Promise.all([stab === 'developers' ? api('/keys') : [], stab === 'team' ? api('/team') : []]);
   const origin = location.origin;
-  await shell('settings', `<div class="head"><div><h1>Settings</h1></div></div><div class="panel"><form data-form="tenant">
+  const company = () => `<div class="panel narrow"><h2>Company profile</h2><form data-form="tenant">
   <label>Company or brand name<input name="name" value="${esc(me.name)}" required></label>
-  <label>Postal address <span class="muted">Shown in every email footer. Anti-spam laws require it, and campaigns will not send without it.</span><textarea name="postal_address" style="min-height:80px;font:inherit" placeholder="Street, city, PIN code, country">${esc(me.postal_address || '')}</textarea></label>
-  <button>Save changes</button></form></div>
-  <div class="panel"><h2>Team</h2><p class="muted">Recruiters you invite can use campaigns, contacts and consultants. They cannot change the email domain, plan or settings.</p>
-  <div class="tablewrap"><table><thead><tr><th>Email</th><th>Role</th><th></th></tr></thead><tbody>${people.map((p) => `<tr><td>${esc(p.email)}</td><td>${esc(p.role)}${p.pending ? ' <span class="badge pending">invited</span>' : ''}</td><td class="n">${p.role === 'member' ? `${p.pending ? `<button class="small ghost" data-act="team-resend" data-id="${p.id}">Send again</button> ` : ''}<button class="small danger" data-act="team-del" data-id="${p.id}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div>
-  <form data-form="team" class="actions" style="margin-top:12px"><input name="email" type="email" placeholder="recruiter@yourcompany.com" required style="max-width:300px;margin:0"><button>Send invite</button></form></div>
+  <label>Postal address<textarea name="postal_address" style="min-height:80px;font:inherit" placeholder="Street, city, PIN code, country">${esc(me.postal_address || '')}</textarea></label>
+  <p class="muted small">Shown in every email footer. Anti-spam laws require it, and campaigns will not send without it.</p>
+  <button>Save changes</button></form></div>`;
+  const team = () => `<div class="panel"><h2>Invite a recruiter</h2><p class="muted">They can use campaigns, contacts and consultants, but cannot change the email domain, plan or settings.</p>
+  <form data-form="team" class="actions"><input name="email" type="email" aria-label="Recruiter email" placeholder="name@yourcompany.com" required style="max-width:320px;margin:0"><button>Send invite</button></form></div>
+  <div class="panel"><h2>People</h2><div class="tablewrap"><table><thead><tr><th>Email</th><th>Role</th><th>Status</th><th></th></tr></thead><tbody>${people.map((p) => `<tr><td><span class="who-cell"><span class="avatar" aria-hidden="true">${esc(p.email.slice(0, 1).toUpperCase())}</span>${esc(p.email)}</span></td><td>${ROLE_NAMES[p.role] || esc(p.role)}</td><td><span class="badge ${p.pending ? 'pending' : 'active'}">${p.pending ? 'Invited' : 'Active'}</span></td><td class="n">${p.role === 'member' ? `${p.pending ? `<button class="small ghost" data-act="team-resend" data-id="${p.id}">Send again</button> ` : ''}<button class="small danger" data-act="team-del" data-id="${p.id}">Remove</button>` : ''}</td></tr>`).join('')}</tbody></table></div></div>`;
+  const developers = () => `
   <div class="panel"><h2>API keys</h2><p class="muted">For your website, shop or app. A key can add contacts and send events that start journeys. Read-only keys can only look.</p>
   ${keys.length ? `<div class="tablewrap"><table><thead><tr><th>Name</th><th>Key</th><th>Access</th><th>Last used</th><th></th></tr></thead><tbody>${keys.map((k) => `<tr><td>${esc(k.name)}</td><td><code>${esc(k.prefix)}…</code></td><td><span class="badge ${k.scope === 'write' ? 'sending' : ''}">${k.scope === 'write' ? 'read &amp; write' : 'read only'}</span></td><td>${k.last_used_at ? whenTime(k.last_used_at) : 'never'}</td><td class="n"><button class="small danger" data-act="key-del" data-id="${k.id}">Revoke</button></td></tr>`).join('')}</tbody></table></div>` : ''}
   <form data-form="key" class="actions" style="margin-top:12px"><input name="name" placeholder="Key name, e.g. Website form" required style="max-width:260px;margin:0"><select name="scope" style="max-width:170px;margin:0"><option value="write">Read &amp; write</option><option value="read">Read only</option></select><button class="ghost">Create key</button></form></div>
@@ -583,7 +599,10 @@ curl -X POST ${esc(origin)}/v1/events \\
   <p class="muted small">Other clients: server URL <code>${esc(origin)}/mcp</code>, header <code>Authorization: Bearer YOUR_KEY</code>. Use a read-only key if you want the agent to look but never change anything.</p></div>
   <div class="panel"><h2>Bounce and complaint feeds</h2><p class="muted">Your email provider must tell us when a message bounces or someone reports spam. Without this, bad addresses are never removed and the complaint auto-pause cannot work. Add the matching address in your provider's webhook settings.</p>
   <p><b>Amazon SES</b> (through an SNS topic): <code>${esc(origin)}/webhooks/ses</code></p>
-  <p><b>Brevo</b> (free plan works): <code>${esc(origin)}/webhooks/brevo?token=YOUR_BREVO_WEBHOOK_SECRET</code><br><span class="muted small">Tick delivered, soft bounce, hard bounce, invalid email, blocked, spam and unsubscribed. The secret is the BREVO_WEBHOOK_SECRET value in your server settings.</span></p></div>`);
+  <p><b>Brevo</b> (free plan works): <code>${esc(origin)}/webhooks/brevo?token=YOUR_BREVO_WEBHOOK_SECRET</code><br><span class="muted small">Tick delivered, soft bounce, hard bounce, invalid email, blocked, spam and unsubscribed. The secret is the BREVO_WEBHOOK_SECRET value in your server settings.</span></p></div>`;
+  await shell('settings', `<div class="head"><div><h1>Settings</h1></div></div>
+  <div class="modes">${STABS.map(([k, l]) => `<button type="button" data-act="stab" data-t="${k}" class="${stab === k ? 'on' : ''}" aria-pressed="${stab === k}">${l}</button>`).join('')}</div>
+  ${{ company, team, developers }[stab]()}`);
 }
 
 // ---------- command palette ----------
@@ -1259,6 +1278,7 @@ document.addEventListener('click', (ev) => {
   if (act === 'copy-text') { navigator.clipboard?.writeText(t.dataset.v || ''); return toast('Copied.'); }
   if (act === 'copy-key') { navigator.clipboard?.writeText($('#newkey').textContent); return toast('Copied.'); }
   if (act === 'logout') return logout();
+  if (act === 'stab') { stab = t.dataset.t; return render(); }
   if (act === 'team-resend') return done(async () => { await api('/team/' + id + '/resend', { method: 'POST' }); toast('Invite sent again.'); });
   if (act === 'team-del') { if (!confirm('Remove this person? They will be logged out at once.')) return; return done(async () => { await api('/team/' + id, { method: 'DELETE' }); render(); }); }
   if (act === 'theme') { setTheme(getTheme() === 'dark' ? 'light' : 'dark'); return render(); }
