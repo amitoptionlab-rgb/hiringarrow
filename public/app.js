@@ -800,17 +800,34 @@ document.addEventListener('change', (ev) => {
   cStrings().catch((e) => toast(e.message, true));
 });
 
-const cMarkButtons = (x, i) => `<div class="actions" style="margin:4px 0">${['right', 'wrong'].map((v) => `<button type="button" class="ghost small mark" data-c="mark" data-k="${i}" data-v="${v}" aria-pressed="${x.mark === v}">${v === 'right' ? 'Right' : 'Wrong'}</button>`).join('')}</div>`;
+const cMarkButtons = (x, i) => `<div class="actions" style="margin:4px 0">${['right', 'wrong'].map((v) => `<button type="button" class="ghost small mark" data-c="mark" data-k="${i}" data-v="${v}" aria-pressed="${x.mark === v}">${v === 'right' ? 'Right' : 'Wrong'}</button>`).join('')}<button type="button" class="ghost small" data-c="similar" data-k="${i}">Find similar</button></div>`;
 const cStats = (rows) => (rows?.length ? `<b>Your marks by search:</b> ${rows.map((r) => `${esc(r.search)}: ${r.right} right, ${r.wrong} wrong`).join('; ')}` : 'Mark results Right or Wrong to see which searches find good people.');
 
 async function cMark(t) {
   const x = CS.found?.[+t.dataset.k]; if (!x) return;
   const mark = x.mark === t.dataset.v ? null : t.dataset.v;
-  const { stats } = await api('/consultants/source/feedback', { method: 'POST', body: { url: x.url, job: CS.foundJob, mark, verdict: x.verdict, via: x.via } });
+  const { stats } = await api('/consultants/source/feedback', { method: 'POST', body: { url: x.url, job: CS.foundJob, mark, verdict: x.verdict, via: x.via, title: x.title } });
   x.mark = mark;
   t.parentElement.querySelectorAll('.mark').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === mark)));
   if ($('#cm-stats')) $('#cm-stats').innerHTML = cStats(stats);
 }
+
+const cCard = (x, i) => `<div class="small" style="margin:0 0 10px">${cLink(x.url, x.title)} ${x.tag ? `<span class="badge">${esc(x.tag)}</span> ` : ''}${x.verdict ? `<span class="badge"><b>AI: ${esc({ strong: 'Strong', maybe: 'Maybe', no: 'No' }[x.verdict])}</b></span> ` : ''}<span class="badge">${x.score}% skills seen</span>${x.place ? ' <span class="badge">location seen</span>' : ''}${x.why ? `<div>${esc(x.why)}${x.evidence ? ` <span class="muted">(preview says: “${esc(x.evidence)}”)</span>` : ''}</div>` : ''}${x.confirm ? `<div>Confirm on call: ${esc(x.confirm)}</div>` : ''}<div>Seen: ${x.matched.map(esc).join(', ') || 'none in the preview text'}</div>${x.missing.length ? `<div class="muted">Ask about: ${x.missing.map(esc).join(', ')}</div>` : ''}${x.snippet ? `<div class="muted">${esc(x.snippet)}</div>` : ''}${cMarkButtons(x, i)}</div>`;
+
+// CS.found holds every result of this search; hidden ones were marked Wrong for this job.
+function cDrawPeople() {
+  const box = $('#cm-people'); if (!box) return;
+  const all = CS.found.map((x, i) => [x, i]);
+  const shown = all.filter(([x]) => !x.hidden), hidden = all.filter(([x]) => x.hidden);
+  const cards = (rows) => rows.map(([x, i]) => cCard(x, i)).join('');
+  const ai = shown.some(([x]) => x.verdict) ? ` · AI: ${['strong', 'maybe', 'no'].map((v) => `${shown.filter(([x]) => x.verdict === v).length} ${v}`).join(', ')}` : '';
+  const open = box.querySelector('details')?.open;
+  box.innerHTML = `<p style="margin:10px 0 4px"><b>LinkedIn profiles</b> (${shown.length})${ai}</p>${cards(shown) || '<div class="muted small">No profiles found. Drop a skill or clear the location.</div>'}
+    ${hidden.length ? `<details class="cm-more"${open ? ' open' : ''}><summary>Hidden: ${hidden.length} you marked Wrong for this job</summary>${cards(hidden)}</details>` : ''}
+    ${CS.srcPage < 9 && !CS.noMore ? '<div class="actions" style="margin:6px 0"><button type="button" class="ghost" data-c="more">Load more profiles</button></div>' : ''}`;
+}
+
+const cRows = (r, tag) => [...(r.linkedin || []).map((x) => ({ ...x, tag })), ...(r.hidden || []).map((x) => ({ ...x, hidden: true }))];
 
 async function cRunSource() {
   const body = cSourceBody();
@@ -818,12 +835,27 @@ async function cRunSource() {
   $('#cm-source').innerHTML = '<p class="muted small">Searching and checking profiles, this can take up to a minute...</p>';
   const r = await api('/consultants/source', { method: 'POST', body });
   const a = cLink;
-  CS.found = r.linkedin || []; CS.foundJob = body.title;
-  const people = r.linkedin === null ? '' : `<p style="margin:10px 0 4px"><b>LinkedIn profiles</b> (${r.linkedin.length}, best first)${r.linkedin.some((x) => x.verdict) ? ` · AI: ${['strong', 'maybe', 'no'].map((v) => `${r.linkedin.filter((x) => x.verdict === v).length} ${v}`).join(', ')}` : ''}</p>${r.linkedin.map((x, i) => `<div class="small" style="margin:0 0 10px">${a(x.url, x.title)} ${x.verdict ? `<span class="badge"><b>AI: ${esc({ strong: 'Strong', maybe: 'Maybe', no: 'No' }[x.verdict])}</b></span> ` : ''}<span class="badge">${x.score}% skills seen</span>${x.place ? ' <span class="badge">location seen</span>' : ''}${x.why ? `<div>${esc(x.why)}${x.evidence ? ` <span class="muted">(preview says: “${esc(x.evidence)}”)</span>` : ''}</div>` : ''}${x.confirm ? `<div>Confirm on call: ${esc(x.confirm)}</div>` : ''}<div>Seen: ${x.matched.map(esc).join(', ') || 'none in the preview text'}</div>${x.missing.length ? `<div class="muted">Ask about: ${x.missing.map(esc).join(', ')}</div>` : ''}${x.snippet ? `<div class="muted">${esc(x.snippet)}</div>` : ''}${cMarkButtons(x, i)}</div>`).join('') || '<div class="muted small">No profiles found. Drop a skill or clear the location.</div>'}`;
+  CS.found = cRows(r); CS.foundJob = body.title; CS.srcBody = body; CS.srcPage = 0; CS.noMore = false;
   const github = r.github === null ? '' : `<p style="margin:10px 0 4px"><b>GitHub</b> (${r.github.length})</p>${r.github.map((x) => `<div class="small">${a(x.url, x.title)}</div>`).join('')}`;
-  $('#cm-source').innerHTML = `<p class="small">Searching in: <b>${esc(body.location || 'anywhere in the US')}</b></p>${r.stats ? `<p class="muted small" id="cm-stats">${cStats(r.stats)}</p>` : ''}${people}${r.notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('')}
+  $('#cm-source').innerHTML = `<p class="small">Searching in: <b>${esc(body.location || 'anywhere in the US')}</b></p>${r.stats ? `<p class="muted small" id="cm-stats">${cStats(r.stats)}</p>` : ''}${r.linkedin === null ? '' : '<div id="cm-people"></div>'}${r.notes.map((n) => `<p class="muted small">${esc(n)}</p>`).join('')}
     ${r.live?.length ? `<details class="cm-more"><summary>Live searches that ran</summary><p class="muted small">${r.live.map(esc).join('<br>')}</p></details>` : ''}<div class="actions" style="margin:6px 0">${r.links.map((l) => a(l.url, l.label)).join(' · ')}</div>${github}
     <p class="muted small">These are leads from search preview text, not verified matches. Confirm skills, visa, rate and interest on a call.</p>`;
+  cDrawPeople();
+}
+
+// Load more (next page of the same search) or Find similar (searches built from one result). Only new people are added.
+async function cMore(seed) {
+  const found = CS.found, page = seed ? 0 : CS.srcPage + 1;
+  const r = await api('/consultants/source', { method: 'POST', body: { ...CS.srcBody, page, seen: found.map((x) => x.url), ...(seed ? { similar: { title: seed.title, matched: seed.matched } } : {}) } });
+  if (CS.found !== found || !$('#cm-people')) return; // a new search replaced this one meanwhile
+  // Another click may have added some of the same people.
+  const have = new Set(found.map((x) => x.url));
+  const rows = cRows(r, seed ? 'new · similar' : 'new').filter((x) => !have.has(x.url));
+  if (!seed) { CS.srcPage = page; CS.noMore = !rows.length && !r.notes.length; }
+  if (seed) found.unshift(...rows); else found.push(...rows);
+  cDrawPeople();
+  const n = rows.filter((x) => !x.hidden).length;
+  toast(r.notes[0] || (n ? `${n} new profile${n > 1 ? 's' : ''}${seed ? ' added at the top' : ' added at the bottom'}.` : 'No new profiles found.'));
 }
 
 async function cBoolCopy(k) {
@@ -1077,6 +1109,8 @@ document.addEventListener('click', (ev) => {
   if (c === 'match') return busy(t, cRunMatch);
   if (c === 'source') return busy(t, cRunSource);
   if (c === 'mark') return busy(t, () => cMark(t));
+  if (c === 'more') return busy(t, () => cMore());
+  if (c === 'similar') return busy(t, () => cMore(CS.found[+t.dataset.k]));
   if (c === 'bcopy') return busy(t, () => cBoolCopy(t.dataset.k));
   if (c === 'page') return busy(t, () => cRunSearch(+t.dataset.p));
   if (c === 'save') return busy(t, async () => {

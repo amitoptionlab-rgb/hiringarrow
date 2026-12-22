@@ -46,8 +46,9 @@ async function getJson(fetchFn, url, headers) {
   return r.json();
 }
 
-export async function searchLinkedin(query, skills, key, fetchFn = fetch, city = '') {
-  const d = await getJson(fetchFn, 'https://api.search.brave.com/res/v1/web/search?count=20&country=us&q=' + encodeURIComponent(query), { Accept: 'application/json', 'X-Subscription-Token': key });
+// page is Brave's offset: 0 is the first 20 results, 1 the next 20.
+export async function searchLinkedin(query, skills, key, fetchFn = fetch, city = '', page = 0) {
+  const d = await getJson(fetchFn, 'https://api.search.brave.com/res/v1/web/search?count=20&country=us&q=' + encodeURIComponent(query) + (page ? `&offset=${page}` : ''), { Accept: 'application/json', 'X-Subscription-Token': key });
   return (d.web?.results || [])
     .filter((x) => /^https:\/\/(www\.)?linkedin\.com\/in\//i.test(x.url || ''))
     .map((x) => ({ url: x.url, title: strip(x.title), snippet: strip(x.description), matched: matched(`${strip(x.title)} ${strip(x.description)}`, skills),
@@ -198,14 +199,48 @@ export function buildStrings({ skills, anyOne, nice, any, aliases, roles, locati
 const RECRUITER = /recruiter|recruiting|talent acquisition|staffing|sourcer|bench sales/i;
 const LEARNER = /student|intern\b|trainee|fresher|aspiring|seeking/i;
 
+// The same person under www / country domains, with or without a trailing slash.
+export const personId = (url) => String(url).toLowerCase().split(/[?#]/)[0].replace(/\/\/([a-z]{2,3}\.)?linkedin/, '//linkedin').replace(/\/+$/, '');
+
+// What a person calls themself: the part after the name in "Name - Headline | LinkedIn". Empty when it is no use as a search.
+export function headlineOf(title, recruiting = false) {
+  const h = clean(String(title ?? '').replace(/\s*\|\s*LinkedIn\s*$/i, '').split(/\s+[-–|]\s+/)[1], 60).replace(/\s+(?:at|@)\s.*$/i, '').replace(/\.{2,}|…/g, '').trim().toLowerCase();
+  return h.length > 5 && h.split(' ').length <= 6 && !LEARNER.test(h) && (recruiting || !RECRUITER.test(h)) ? h : '';
+}
+
+const xray = (label, words, place) => ({ label, query: `site:www.linkedin.com/in ${words.map(phrase).join(' ')} ${phrase(place)}` });
+const unique = (queries) => queries.filter((x, i) => queries.findIndex((y) => y.query === x.query) === i && fits(x.query));
+
+// Searches built from the headlines of people this account marked Right for the same job.
+export function learnedQueries(headlines, { groups, place, recruiting = false }, max = 2) {
+  const words = [...new Set(headlines.map((h) => clean(h, 60)).filter((h) => h && !LEARNER.test(h) && (recruiting || !RECRUITER.test(h))))].slice(0, max);
+  return unique(words.map((h) => xray('From your Right marks', [h, groups[0].terms[0]], place)));
+}
+
+// "Find similar": the person's headline and the skills seen on their profile.
+export function similarQueries(seed, { groups, place, recruiting = false }) {
+  const h = headlineOf(seed?.title, recruiting);
+  const seen = groups.filter((g) => list(seed?.matched, 12).includes(clean(g.label)));
+  const skills = (seen.length ? seen : groups).map((g) => g.terms[0]).slice(0, 3);
+  const words = [h && [h, skills[0]], h && skills[1] && [h, skills[1]], skills.length > 1 && skills, h && [h]].filter(Boolean);
+  if (!words.length) words.push([skills[0]]);
+  return unique(words.map((w) => xray('Similar', w, place)));
+}
+
+// Searches that brought right people before run first, so a search limit cuts the weak ones.
+export function bestFirst(queries, stats = []) {
+  const net = new Map(stats.map((r) => [r.search, r.right - r.wrong]));
+  return [...queries].sort((a, b) => (net.get(b.label) || 0) - (net.get(a.label) || 0));
+}
+
 // Second round: what good profiles call themselves, plus spellings the first round did not use.
 export function followUps(rows, { live, groups, place = 'United States', recruiting = false }) {
   const main = groups[0];
   // The same place words as the first round ("TX" is searched as "Texas").
   const where = ` "${place}"`;
   const headlines = rows.filter((r) => r.matched.includes(main.label))
-    .map((r) => clean(String(r.title).replace(/\s*\|\s*LinkedIn\s*$/i, '').split(/\s+[-–|]\s+/)[1], 60).replace(/\s+(?:at|@)\s.*$/i, '').replace(/\.{2,}|…/g, '').trim().toLowerCase())
-    .filter((h) => h.length > 5 && h.split(' ').length <= 6 && !LEARNER.test(h) && (recruiting || !RECRUITER.test(h)));
+    .map((r) => headlineOf(r.title, recruiting))
+    .filter(Boolean);
   const words = [...new Set(headlines)].slice(0, 2).map((h) => [h, main.terms[0]]);
   for (const g of groups.slice(0, 3)) for (const t of g.terms.slice(1, 3)) words.push(g === main ? [t] : [main.terms[0], t]);
   const done = new Set(live.map((x) => x.query));
@@ -215,18 +250,20 @@ export function followUps(rows, { live, groups, place = 'United States', recruit
 
 // Runs every live query, merges the same person and ranks by the skills visible in the search result text.
 // When fewer than five people show half the skills, a second round searches again.
-export async function searchPeople({ live, groups, place, recruiting = false }, key, { fetchFn = fetch, city = '', wait = 1100 } = {}) {
+// skip: people already on screen. hide: people marked Wrong, returned separately so the mark can be undone.
+export async function searchPeople({ live, groups, place, recruiting = false }, key, { fetchFn = fetch, city = '', wait = 1100, page = 0, skip = [], hide = [], secondRound = !page } = {}) {
   const people = new Map(), notes = [], ran = [];
+  const skipped = new Set(skip.map(personId)), wrong = new Set(hide.map(personId));
   const total = groups.reduce((n, g) => n + g.weight, 0);
   let limited = false;
   const pause = () => (wait ? new Promise((done) => setTimeout(done, wait)) : null);
   const search = async (query) => {
-    try { return await searchLinkedin(query, [], key, fetchFn, city); }
+    try { return await searchLinkedin(query, [], key, fetchFn, city, page); }
     catch (e) {
       // A limit can be the one-a-second rule (another user searching), so try once more.
       if (!/limit/i.test(e.message)) throw e;
       await pause();
-      return searchLinkedin(query, [], key, fetchFn, city);
+      return searchLinkedin(query, [], key, fetchFn, city, page);
     }
   };
   const run = async (queries) => {
@@ -245,7 +282,8 @@ export async function searchPeople({ live, groups, place, recruiting = false }, 
       }
       for (const x of found) {
         if (!recruiting && RECRUITER.test(x.title)) continue;
-        const id = x.url.toLowerCase().split(/[?#]/)[0].replace('//www.', '//').replace(/\/+$/, '');
+        const id = personId(x.url);
+        if (skipped.has(id)) continue;
         const old = people.get(id);
         if (old) {
           old.text += ` ${x.title} ${x.snippet}`; old.found_by += 1; if (!old.via.includes(via)) old.via.push(via); old.place ||= x.place;
@@ -260,8 +298,9 @@ export async function searchPeople({ live, groups, place, recruiting = false }, 
     return { ...p, matched: hit.map((g) => g.label), missing: groups.filter((g) => !hit.includes(g)).map((g) => g.label), score: Math.round(hit.reduce((n, g) => n + g.weight, 0) / total * 100) };
   }).sort((x, y) => y.score - x.score || y.found_by - x.found_by || y.place - x.place);
   await run(live);
-  let rows = ranked();
+  const shown = () => ranked().filter((r) => !wrong.has(personId(r.url)));
+  let rows = shown();
   // No second round once the search limit is reached; one odd failure does not stop it.
-  if (!limited && rows.filter((r) => r.score >= 50).length < 5) { await run(followUps(rows, { live, groups, place, recruiting })); rows = ranked(); }
-  return { rows: rows.slice(0, 30), notes, ran };
+  if (secondRound && !limited && rows.filter((r) => r.score >= 50).length < 5) { await run(followUps(rows, { live, groups, place, recruiting })); rows = shown(); }
+  return { rows: rows.slice(0, 30), hidden: ranked().filter((r) => wrong.has(personId(r.url))).slice(0, 30), notes, ran };
 }

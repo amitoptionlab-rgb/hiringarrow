@@ -1,5 +1,5 @@
 import { preview, judgeInput, applyVerdicts } from '../src/lib/judge.js';
-import { buildSourcing, buildStrings, followUps, defaultModes, searchPeople, searchLinkedin, searchGithub } from '../src/lib/sourcing.js';
+import { buildSourcing, buildStrings, followUps, defaultModes, searchPeople, searchLinkedin, searchGithub, personId, headlineOf, learnedQueries, similarQueries, bestFirst } from '../src/lib/sourcing.js';
 let failed = 0;
 const check = (name, ok, extra) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '   -> ' + JSON.stringify(extra)}`); if (!ok) failed++; };
 const s = buildSourcing({ titles: ['java developer'], skills: ['java', 'spring boot'], location: 'Dallas' });
@@ -104,4 +104,18 @@ check('any-one is one scored group', man.groups.some((g) => g.label === 'aws or 
 check('only any-one still searches', buildStrings({ skills: [], anyOne: ['sdlc', 'ci/cd'] }).strings[0].keywords.startsWith('(sdlc OR "ci/cd")'));
 check('results say which search found them', found.rows[0].via.length > 1, found.rows[0]);
 check('judge is told what is general', judgeInput({ must: ['java'], general: ['sdlc'] }, rows).includes('not needed in a preview: sdlc'));
+const urls = [];
+const log = async (u) => { urls.push(u); return { ok: true, json: async () => ({ web: { results: ['a', 'b', 'c'].map((n) => ({ url: `https://www.linkedin.com/in/${n}`, title: `${n} - PLM Developer | LinkedIn`, description: 'teamcenter' })) } }) }; };
+const p2 = await searchPeople(plan, 'k', { fetchFn: log, wait: 0, page: 2, skip: ['https://linkedin.com/in/a/'], hide: ['https://in.linkedin.com/in/b'] });
+check('load more asks for the next page, no second round', urls.length === 6 && urls.every((u) => u.endsWith('&offset=2')), urls);
+check('people on screen are skipped, Wrong ones are set aside', p2.rows.length === 1 && p2.rows[0].url.endsWith('/c') && p2.hidden.length === 1 && p2.hidden[0].url.endsWith('/b'), p2);
+check('one person, any domain', personId('https://in.linkedin.com/in/X/?a=1') === personId('https://www.linkedin.com/in/x'));
+check('headline is read, name is not', headlineOf('Ravi Kumar - PLM Developer at Acme | LinkedIn') === 'plm developer' && headlineOf('Ravi Kumar | LinkedIn') === '', headlineOf('Ravi Kumar | LinkedIn'));
+const learned = learnedQueries(['plm architect', 'plm architect', '', 'technical recruiter'], plan);
+check('Right headlines become searches', learned.length === 1 && learned[0].query.startsWith('site:www.linkedin.com/in "plm architect" "teamcenter"'), learned);
+const sim = similarQueries({ title: 'R - PLM Developer | LinkedIn', matched: [plan.groups[1].label] }, plan);
+check('similar uses headline and seen skills', sim.length === 2 && sim[0].query.includes(`"plm developer" "${plan.groups[1].terms[0]}"`), sim);
+check('similar works without a headline', similarQueries({}, plan).length === 1);
+check('quotes in a headline cannot break a search', learnedQueries(['a" OR "b'], plan).every((x) => (x.query.match(/"/g) || []).length === 6), learnedQueries(['a" OR "b'], plan));
+check('proven searches run first', bestFirst([{ label: 'x' }, { label: 'y' }], [{ search: 'y', right: 3, wrong: 1 }])[0].label === 'y');
 process.exit(failed ? 1 : 0);

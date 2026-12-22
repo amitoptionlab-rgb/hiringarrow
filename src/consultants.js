@@ -3,7 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { q, tx, HttpError } from './db.js';
 import multer from 'multer';
 import { parseJd, scoreCandidate, hasTerm } from './lib/jd.js';
-import { buildSourcing, buildStrings, defaultModes, isGeneral, searchPeople, searchGithub } from './lib/sourcing.js';
+import { buildSourcing, buildStrings, defaultModes, isGeneral, searchPeople, searchGithub, headlineOf, learnedQueries, similarQueries, bestFirst } from './lib/sourcing.js';
 import { config } from './config.js';
 import { askLlm } from './ai.js';
 import { JD_PROMPT, stripContacts, mergeAi } from './lib/jd-ai.js';
@@ -263,9 +263,9 @@ consultants.post('/source/feedback', async (req, res) => {
   if (!b.mark) await q('DELETE FROM sourcing_feedback WHERE tenant_id = $1 AND url = $2 AND job = $3', [tid(req), url, job]);
   else {
     if (!['right', 'wrong'].includes(b.mark)) bad('Mark must be right or wrong.');
-    await q(`INSERT INTO sourcing_feedback (tenant_id, url, job, mark, ai_verdict, via) VALUES ($1, $2, $3, $4, $5, $6)
-      ON CONFLICT (tenant_id, url, job) DO UPDATE SET mark = excluded.mark, ai_verdict = excluded.ai_verdict, via = excluded.via, at = now()`,
-    [tid(req), url, job, b.mark, ['strong', 'maybe', 'no'].includes(b.verdict) ? b.verdict : null, csv(b.via, 8, 40)]);
+    await q(`INSERT INTO sourcing_feedback (tenant_id, url, job, mark, ai_verdict, via, headline) VALUES ($1, $2, $3, $4, $5, $6, $7)
+      ON CONFLICT (tenant_id, url, job) DO UPDATE SET mark = excluded.mark, ai_verdict = excluded.ai_verdict, via = excluded.via, headline = excluded.headline, at = now()`,
+    [tid(req), url, job, b.mark, ['strong', 'maybe', 'no'].includes(b.verdict) ? b.verdict : null, csv(b.via, 8, 40), headlineOf(txt(b.title, 300), true)]);
   }
   res.json({ stats: await feedbackStats(tid(req)) });
 });
@@ -283,41 +283,54 @@ consultants.post('/source', sourceLimiter, async (req, res) => {
   const plan = buildStrings(b);
   if (!plan.strings.length) bad('Choose at least one skill.');
   const out = { strings: plan.strings, live: plan.live.map((x) => x.query), links: s.links.filter((l) => !l.label.startsWith('LinkedIn')), linkedin: null, github: null, notes: [] };
+  // More of the same search (page), or people like one result (similar). Both return only people not on screen yet.
+  const page = Math.min(9, Math.max(0, Math.floor(+b.page || 0)));
+  const similar = b.similar && typeof b.similar === 'object' ? b.similar : null;
+  const extra = !!(page || similar);
   if (await canSeeOthers(req)) {
+    // Marks are extra: a problem with them (migration not run yet) must not stop the search.
+    const job = (txt(b.title, 80) || '').toLowerCase();
+    let marks = [], stats = [];
+    try {
+      ({ rows: marks } = await q('SELECT url, mark, headline FROM sourcing_feedback WHERE tenant_id = $1 AND job = $2 ORDER BY at DESC LIMIT 500', [tid(req), job]));
+      stats = await feedbackStats(tid(req));
+      out.stats = stats;
+    } catch (e) {
+      console.warn('[feedback]', e.message);
+    }
+    // Without a job title, marks from different jobs share one key, so nobody is hidden and nothing is learned.
+    const own = job ? marks : [];
+    const learned = learnedQueries(own.filter((m) => m.mark === 'right').map((m) => m.headline), plan);
+    const live = similar ? similarQueries(similar, plan) : bestFirst([...plan.live, ...learned], stats);
+    const skip = (Array.isArray(b.seen) ? b.seen : []).slice(0, 500).map((u) => String(u).slice(0, 300));
     await Promise.all([
-      config.braveKey && searchPeople(plan, config.braveKey, { city: String(b.location || '').split(',')[0].trim() })
+      config.braveKey && searchPeople({ ...plan, live }, config.braveKey, {
+        city: String(b.location || '').split(',')[0].trim(), page, skip: extra ? skip : [], secondRound: !extra,
+        hide: own.filter((m) => m.mark === 'wrong').map((m) => m.url),
+      })
         .then(async (r) => {
+          const byUrl = new Map(marks.map((m) => [m.url, m.mark]));
+          const mark = ({ more, ...x }) => ({ ...x, mark: byUrl.get(x.url) || null });
           out.linkedin = r.rows; out.live = r.ran; out.notes.push(...r.notes);
-          if (!r.rows.length || !config.ai.baseUrl) { out.linkedin = r.rows.map(({ more, ...x }) => x); return; }
+          out.hidden = r.hidden.map((x) => ({ ...mark(x), mark: 'wrong' }));
+          if (!r.rows.length || !config.ai.baseUrl) { out.linkedin = r.rows.map(mark); return; }
           const title = txt(b.title, 80);
           const titles = [title, ...csv(b.roles, 8, 80)].filter(Boolean).map((t) => t.toLowerCase());
           const must = csv(b.skills, 8, 40), anyOne = csv(b.anyOne, 8, 40);
           const general = [...must, ...anyOne].filter((s) => isGeneral(s, titles));
-          const job = { must: must.filter((s) => !general.includes(s)), anyOne: anyOne.filter((s) => !general.includes(s)), general, nice: csv(b.nice, 4, 40), title, minExp: Number(b.min_exp) || null };
+          const judged = { must: must.filter((s) => !general.includes(s)), anyOne: anyOne.filter((s) => !general.includes(s)), general, nice: csv(b.nice, 4, 40), title, minExp: Number(b.min_exp) || null };
           try {
-            const verdicts = await askLlm(JUDGE_PROMPT, judgeInput(job, r.rows), { tenantId: tid(req), feature: 'judge' });
+            const verdicts = await askLlm(JUDGE_PROMPT, judgeInput(judged, r.rows), { tenantId: tid(req), feature: 'judge' });
             out.linkedin = applyVerdicts(r.rows, verdicts);
           } catch (e) {
             console.warn('[judge] AI could not check the profiles:', e.message);
             out.notes.push('AI check did not run, so these are ranked by skill words only.');
           }
-          out.linkedin = out.linkedin.map(({ more, ...x }) => x);
+          out.linkedin = out.linkedin.map(mark);
         }),
-      s.queries.github && searchGithub(s.queries.github, config.githubToken)
+      !extra && s.queries.github && searchGithub(s.queries.github, config.githubToken)
         .then((r) => { out.github = r; }, (e) => { out.notes.push(`github: ${e.message}`); }),
     ]);
-    // Marks are extra: a problem with them (migration not run yet) must not lose the search results.
-    try {
-      if (out.linkedin?.length) {
-        const { rows } = await q('SELECT url, mark FROM sourcing_feedback WHERE tenant_id = $1 AND job = $2 AND url = ANY($3::text[])',
-          [tid(req), (txt(b.title, 80) || '').toLowerCase(), out.linkedin.map((x) => x.url)]);
-        const marks = new Map(rows.map((r) => [r.url, r.mark]));
-        out.linkedin = out.linkedin.map((x) => ({ ...x, mark: marks.get(x.url) || null }));
-      }
-      out.stats = await feedbackStats(tid(req));
-    } catch (e) {
-      console.warn('[feedback]', e.message);
-    }
     if (!config.braveKey) out.notes.push('LinkedIn results inside the app are off (BRAVE_API_KEY not set). Use the links under each string.');
   } else out.notes.push('Results inside the app need an approved account. The links work now.');
   res.json(out);
