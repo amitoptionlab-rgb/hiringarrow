@@ -525,3 +525,10 @@ button.cname:hover{text-decoration:underline}
 .prof h2{font-size:1.1rem}
 .prof h3{font-size:1rem}
 .prof:not(:has(aside)){grid-template-columns:minmax(0,1fr);max-width:760px}
+.pf-pic{display:flex;align-items:center;gap:16px;margin:12px 0}
+.pf-file{cursor:pointer;color:var(--teal);font-weight:600;margin:0}
+.pf-file:focus-within{outline:2px solid var(--teal);outline-offset:3px}
+.pf-hide{position:absolute;opacity:0;width:1px;height:1px}
+.pf-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pf-end{justify-content:flex-end}
+@media (max-width:600px){.pf-two{grid-template-columns:1fr;gap:0}}
