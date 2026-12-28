@@ -1082,24 +1082,40 @@ function cBenchFit(skills) {
   return want.length ? (CS.bench || []).filter((c) => c.status !== 'placed' && (c.skills || []).filter((k) => want.includes(k.toLowerCase())).length >= need) : [];
 }
 
+// Turns pasted JD text into headings, bullet lists and paragraphs. Every line is escaped.
+function cJdHtml(text) {
+  let out = '', list = false;
+  for (const raw of text.split('\n')) {
+    const line = raw.trim(); if (!line) continue;
+    const bullet = line.match(/^(?:[-*•●▪◦]|\d{1,2}[.)])\s+(.*)$/);
+    if (bullet) { out += `${list ? '' : '<ul>'}<li>${esc(bullet[1])}</li>`; list = true; continue; }
+    if (list) { out += '</ul>'; list = false; }
+    const head = line.length < 60 && !/[.,;]$/.test(line) && (/:$/.test(line) || /^(required|preferred|key|roles?|responsibilities|qualifications|skills|job description|must have|nice to have)\b[^:]*$/i.test(line));
+    out += head ? `<h4>${esc(line.replace(/:$/, ''))}</h4>` : `<p>${esc(line)}</p>`;
+  }
+  return out + (list ? '</ul>' : '');
+}
+
 function cFeedCard(f) {
   const job = f.kind === 'job';
   // The card already shows title and location, so those lines are left out of the text.
-  const body = job ? f.body.replace(/^[ \t]*(role name|job title|location)[ \t]*[:\-–].*$/gim, '').replace(/\n\s*\n+/g, '\n').trim() : f.body;
+  const body = job ? f.body.replace(/^[ \t]*(role name|role|job title|title|position|job location|work location|location)[ \t]*[:\-–].*$/gim, '').trim() : f.body;
   const long = body.length > 280 || body.split('\n').length > 4;
   const skills = job ? cFindSkills(`${f.title}\n${f.body}`) : [], facts = job ? cJdFacts(f.body) : null, fit = job ? cBenchFit(skills) : [];
-  return `<article class="panel feed-card">
+  const have = new Set((CS.bench || []).filter((c) => c.status !== 'placed').flatMap((c) => (c.skills || []).map((k) => k.toLowerCase())));
+  const meta = job ? [f.location, ...facts.chips.filter((x) => x.toLowerCase() !== String(f.location).toLowerCase())].filter(Boolean) : [];
+  return `<article class="panel feed-card feed-${job ? 'job' : 'update'}">
     <div class="prof-row">${cAvatar(f.author_name || f.company, f.author_photo)}<div>${f.author_name ? `<button type="button" class="cname" data-c="person" data-id="${f.author_id}">${esc(f.author_name)}</button> · ` : ''}<button type="button" class="cname" data-c="company" data-id="${f.company_id}">${esc(f.company)}</button>
-    <div class="muted small">${f.author_headline ? esc(f.author_headline) + ' · ' : ''}${cSince(f.created_at)}</div></div>${job ? '<span class="badge feed-kind">Job</span>' : ''}</div>
-    ${job ? `<h3 class="feed-title">${esc(f.title)}</h3>${f.location ? `<div class="muted small">${esc(f.location)}</div>` : ''}` : ''}
-    ${facts?.chips.length ? `<div class="feed-facts">${facts.chips.map((x) => `<span>${esc(x)}</span>`).join('')}</div>` : ''}
-    ${skills.length ? `<div class="feed-skills">${cChips(skills)}</div>` : ''}
-    ${fit.length ? `<div class="feed-fit">${fit.length} on your bench may fit: ${fit.slice(0, 3).map((c) => `<button type="button" class="cname" data-c="view" data-id="${c.id}">${esc(c.full_name)}</button>`).join(', ')}</div>` : ''}
-    <p class="prof-about feed-body${long ? ' clamp' : ''}">${esc(body)}</p>
+    <div class="muted small">${f.author_headline ? esc(f.author_headline) + ' · ' : ''}${cSince(f.created_at)}</div></div>${job ? '<span class="feed-kind">Job</span>' : ''}</div>
+    ${job ? `<h3 class="feed-title">${esc(f.title)}</h3>` : ''}
+    ${meta.length ? `<ul class="feed-meta">${meta.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+    ${skills.length ? `<div class="feed-skills">${skills.map((k) => `<span class="${have.has(k.toLowerCase()) ? 'have' : ''}"${have.has(k.toLowerCase()) ? ' title="Someone on your bench has this skill"' : ''}>${esc(k)}</span>`).join('')}</div>` : ''}
+    <div class="feed-body${job ? ' jd' : ' plain'}${long ? ' clamp' : ''}">${job ? cJdHtml(body) : esc(body)}</div>
     ${long ? '<button type="button" class="cname" data-c="feed-more" aria-expanded="false">See more</button>' : ''}
+    ${fit.length ? `<div class="feed-fit"><b>${fit.length} on your bench may fit</b>${fit.slice(0, 3).map((c) => `<button type="button" class="ghost feed-person" data-c="view" data-id="${c.id}">${cAvatar(c.full_name, null, 24)}${esc(c.full_name)}</button>`).join('')}</div>` : ''}
     <div class="feed-foot">${job ? `<button type="button" class="small" data-c="feed-match" data-id="${f.id}">Match my consultants</button>` : ''}
-    <button type="button" class="ghost small" data-c="feed-copy" data-id="${f.id}">Copy</button>
-    ${f.mine ? `<button type="button" class="ghost small" data-c="feed-del" data-id="${f.id}">Delete</button>` : f.contact_email ? `<a href="mailto:${esc(f.contact_email)}?subject=${encodeURIComponent(f.title || 'Your post on HiringArrow')}">Email ${esc(f.company)}</a>` : ''}</div></article>`;
+    <button type="button" class="ghost feed-act" data-c="feed-copy" data-id="${f.id}">Copy</button>
+    ${f.mine ? `<button type="button" class="ghost feed-act del" data-c="feed-del" data-id="${f.id}">Delete</button>` : f.contact_email ? `<a class="feed-act" href="mailto:${esc(f.contact_email)}?subject=${encodeURIComponent(f.title || 'Your post on HiringArrow')}">Email ${esc(f.company)}</a>` : ''}</div></article>`;
 }
 
 const cPostText = (f) => [f.title, f.location, f.body].filter(Boolean).join('\n');
@@ -1117,16 +1133,22 @@ async function feedPage() {
   CS.bench = bench?.rows || [];
   CS.feedItems = [...posts.rows, ...hot.rows.map((h) => ({ ...h, kind: 'hotlist' }))].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   const show = CS.feed || 'all', count = (k) => CS.feedItems.filter((x) => x.kind === k).length;
-  const tab = (k, l) => `<button type="button" class="${show === k ? 'on' : ''}" data-c="feed-tab" data-t="${k}">${l}</button>`;
+  const tab = (k, l) => `<button type="button" class="${show === k ? 'on' : ''}" data-c="feed-tab" data-t="${k}">${l} <span>${k === 'all' ? CS.feedItems.length : count(k)}</span></button>`;
+  // Skills asked for most often in the live job posts; a click searches the feed for one.
+  const demand = {};
+  for (const j of CS.feedItems.filter((x) => x.kind === 'job')) for (const k of cFindSkills(`${j.title}\n${j.body}`)) demand[k] = (demand[k] || 0) + 1;
+  const top = Object.entries(demand).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const name = me.full_name || me.company, under = me.headline || (me.full_name ? me.company : '');
   await shell('feed', `<div class="prof feed"><div>
-    <div class="panel"><div class="prof-row">${cAvatar(me.full_name || me.company, me.photo)}<button type="button" class="feed-start" data-c="feed-new" data-t="update">Share an update…</button></div>
-    <div class="feed-make"><button type="button" class="ghost" data-c="feed-new" data-t="job">Post a job</button><button type="button" class="ghost" data-c="tab" data-t="mine" data-go="1">Post a hotlist</button></div></div>
+    <div class="panel feed-composer"><div class="prof-row">${cAvatar(name, me.photo)}<button type="button" class="feed-start" data-c="feed-new" data-t="update">Share an update…</button></div>
+    <div class="feed-make"><button type="button" class="ghost feed-act" data-c="feed-new" data-t="job">${icon('consultants')}Post a job</button><button type="button" class="ghost feed-act" data-c="tab" data-t="mine" data-go="1">${icon('contacts')}Post a hotlist</button></div></div>
     ${posts.searched_others ? '' : '<div class="banner">Your account is waiting for approval. Posts from other companies will appear once it is approved.</div>'}
-    <input type="search" id="feed-q" aria-label="Search posts" placeholder="Search by skill, title, city or company" value="${esc(CS.feedQ || '')}">
-    <div class="tabs">${tab('all', 'All')}${tab('job', 'Jobs')}${tab('hotlist', 'Hotlists')}${tab('update', 'Updates')}</div>
+    <div class="feed-bar"><input type="search" id="feed-q" aria-label="Search posts" placeholder="Search by skill, title, city or company" value="${esc(CS.feedQ || '')}">
+    <div class="tabs">${tab('all', 'All')}${tab('job', 'Jobs')}${tab('hotlist', 'Hotlists')}${tab('update', 'Updates')}</div></div>
     <div id="feed-list"></div></div>
-    <aside><div class="panel feed-me">${cAvatar(me.full_name || me.company, me.photo, 64)}<button type="button" class="cname" data-c="person" data-id="${me.id}">${esc(me.full_name || me.company)}</button><div class="muted small">${esc(me.headline || me.company)}</div></div>
-    <div class="panel"><h3>Live now</h3><div class="prof-item">${count('job')} job post(s)</div><div class="prof-item">${count('hotlist')} hotlist(s)</div><div class="prof-item">${count('update')} update(s)</div></div></aside></div>`);
+    <aside><div class="panel feed-me"><div class="prof-cover"></div>${cAvatar(name, me.photo, 64)}<button type="button" class="cname" data-c="person" data-id="${me.id}">${esc(name)}</button>${under ? `<div class="muted small">${esc(under)}</div>` : ''}
+      <div class="feed-stats"><div><b>${CS.feedItems.filter((x) => x.mine).length}</b>your live posts</div><div><b>${CS.bench.length}</b>on your bench</div></div></div>
+    ${top.length ? `<div class="panel"><h3>Skills in demand</h3><div class="feed-demand">${top.map(([k, n]) => `<button type="button" class="ghost" data-c="feed-skill" data-t="${esc(k)}">${esc(k)} <span>${n}</span></button>`).join('')}</div></div>` : ''}</aside></div>`);
   cFeedList();
   $('#feed-q').addEventListener('input', (e) => { CS.feedQ = e.target.value; cFeedList(); });
 }
@@ -1438,6 +1460,7 @@ document.addEventListener('click', (ev) => {
   if (c === 'feed-new') return cFeedNew(t.dataset.t);
   if (c === 'feed-save') return busy(t, () => cFeedSave(t.dataset.t));
   if (c === 'feed-tab') { CS.feed = t.dataset.t; return busy(null, feedPage); }
+  if (c === 'feed-skill') { CS.feedQ = $('#feed-q').value = t.dataset.t; return cFeedList(); }
   if (c === 'feed-more') { const open = !t.previousElementSibling.classList.toggle('clamp'); t.textContent = open ? 'See less' : 'See more'; t.setAttribute('aria-expanded', open); return; }
   if (c === 'feed-copy') return navigator.clipboard.writeText(cPostText(CS.feedItems.find((x) => x.id === id))).then(() => toast('Copied.'), () => toast('Could not copy.', true));
   if (c === 'feed-match') { CS.jdFromFeed = cPostText(CS.feedItems.find((x) => x.id === id)); CS.tab = 'match'; CS.company = null; location.hash = '#/consultants'; return; }
