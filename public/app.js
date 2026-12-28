@@ -999,11 +999,12 @@ function cDrawMine() {
 
 // ---------- hotlist feed ----------
 async function cDrawFeed() {
-  $('#cs-body').innerHTML = `<div class="panel"><div style="${cGrid}">
+  $('#cs-body').innerHTML = `<div style="max-width:680px;margin:0 auto"><div class="panel"><div style="display:flex;gap:10px;align-items:center">${cAvatar(me.name)}<button type="button" class="ghost" data-c="tab" data-t="mine" style="flex:1;text-align:left;border-radius:24px">Share your hotlist: select consultants</button></div></div>
+  <div class="panel"><div style="${cGrid}">
     <label>Skills (all of)<input id="hf-skills" placeholder="java, aws"></label>
     <label>Work auth<select id="hf-auth"><option value="">Any</option>${C_AUTH.map((a) => `<option>${a}</option>`).join('')}</select></label>
     <label>State<input id="hf-state" placeholder="TX"></label></div>
-    <div class="actions"><button type="button" data-c="feed">Filter</button> <span class="muted small">To post, select consultants under My profiles.</span></div></div><div id="hf-results"></div>`;
+    <div class="actions"><button type="button" data-c="feed">Filter</button> </div></div><div id="hf-results"></div></div>`;
   await cRunFeed();
 }
 
@@ -1011,13 +1012,24 @@ async function cRunFeed() {
   const p = new URLSearchParams({ skills: $('#hf-skills').value, work_auth: $('#hf-auth').value, state: $('#hf-state').value });
   const r = await api('/consultants/hotlists?' + p);
   const note = r.searched_others ? '' : '<p class="muted small">Only your own posts are shown. Posts from other companies appear once your account is approved.</p>';
-  $('#hf-results').innerHTML = note + (r.rows.length ? r.rows.map((h) => `<div class="panel"><h3 style="margin-top:0">${esc(h.title)}</h3>
-    <p class="muted small">${esc(h.company)} · posted ${esc(cDate(h.created_at))} · expires ${esc(cDate(h.expires_at))}${h.mine ? ' · <span class="badge">yours</span>' : ''}</p>
-    <div class="tablewrap"><table><thead><tr><th>Consultant</th><th>Skills</th><th>Experience</th><th>Location</th></tr></thead><tbody>${h.people.map((x) => `<tr>
-      <td><button type="button" class="cname" data-c="view" data-id="${x.id}">${esc(x.full_name)}</button><br><span class="muted small">${esc(x.title)}</span></td><td>${cChips(x.skills)}</td>
-      <td>${x.experience_yrs != null ? esc(x.experience_yrs) + ' yrs' : ''}<br>${esc(x.work_auth || '')}</td><td>${esc(cWhere(x))}</td></tr>`).join('')}</tbody></table></div>
-    ${h.mine ? `<div class="actions"><button type="button" class="ghost small" data-c="post-del" data-id="${h.id}">Delete post</button></div>` : ''}</div>`).join('')
-    : '<div class="panel"><p>No live hotlists match.</p></div>');
+  $('#hf-results').innerHTML = note + (r.rows.length ? r.rows.map(cPostCard).join('') : '<div class="panel"><p>No live hotlists match.</p></div>');
+}
+
+const cAvatar = (name) => `<div aria-hidden="true" style="width:44px;height:44px;flex:none;border-radius:50%;background:#1f5fa8;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700">${esc((Array.from(String(name || '').trim())[0] || '?').toUpperCase())}</div>`;
+const cSince = (d) => { const m = Math.max(0, Math.floor((Date.now() - new Date(d)) / 6e4)); return m < 1 ? 'just now' : m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd'; };
+
+function cPostCard(h) {
+  const person = (x) => `<div style="padding:10px 0;border-top:1px solid rgba(128,128,128,.25)">
+    <button type="button" class="cname" data-c="view" data-id="${x.id}">${esc(x.full_name)}</button> <span class="muted small">${esc(x.title)}</span>
+    <div class="muted small">${[x.experience_yrs != null ? x.experience_yrs + ' yrs' : '', x.work_auth, cWhere(x)].filter(Boolean).map(esc).join(' · ')}</div>
+    <div>${cChips(x.skills)}</div></div>`;
+  const more = h.people.slice(3);
+  return `<article class="panel">
+    <div style="display:flex;gap:10px;align-items:center">${cAvatar(h.company)}<div><b>${esc(h.company)}</b>${h.mine ? ' <span class="badge">yours</span>' : ''}<div class="muted small">${cSince(h.created_at)} · ${h.people.length} consultant(s) · expires ${esc(cDate(h.expires_at))}</div></div></div>
+    <p style="margin:12px 0;font-size:16px;overflow-wrap:anywhere">${esc(h.title)}</p>
+    ${h.people.slice(0, 3).map(person).join('')}
+    ${more.length ? `<details><summary>See ${more.length} more</summary>${more.map(person).join('')}</details>` : ''}
+    ${h.mine ? `<div class="actions" style="margin-top:8px"><button type="button" class="ghost small" data-c="post-del" data-id="${h.id}">Delete post</button></div>` : ''}</article>`;
 }
 
 function cPostOpen() {
