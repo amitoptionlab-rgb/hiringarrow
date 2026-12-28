@@ -624,3 +624,13 @@ button.cname:hover{text-decoration:underline}
 @media (max-width:1180px){.shell main .prof.feed{grid-template-columns:minmax(0,600px) 280px;max-width:900px}.feed .feed-left{display:none}}
 @media (max-width:1000px){.shell main .prof.feed{grid-template-columns:minmax(0,1fr);max-width:640px}}
 .shell main{margin:0 auto}
+
+/* ---------- page colours ---------- */
+:root:root body:has(.shell){background:#f3f1ec}
+:root:root[data-theme=dark] body:has(.shell){background:#101214;color:#e8eaed;--panel:#1b1e22;--field:#15181b;--fieldb:#444b54;--line:#30353c;--line2:#282d33;--hover:#262b31;--track:#2b3036;--codebg:#23272d;--muted:#9aa4af}
+:root:root[data-theme=dark] .shell .rail{background:#1b1e22;background-image:none;box-shadow:0 1px 0 #30353c}
+:root:root[data-theme=dark] .shell .panel{background:#1b1e22;border-color:#30353c}
+:root:root[data-theme=dark] .shell .rail .menu{background:#1b1e22;border:1px solid #30353c}
+:root:root[data-theme=dark] .shell .prof-cover{background:#1d3a5f}
+:root:root[data-theme=dark] .shell main input,:root:root[data-theme=dark] .shell main select,:root:root[data-theme=dark] .shell main textarea{border-color:#444b54;background:#15181b}
+:root:root[data-theme=dark] dialog,:root:root[data-theme=dark] .modal .panel{background:#1b1e22}
