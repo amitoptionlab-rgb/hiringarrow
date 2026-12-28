@@ -49,3 +49,7 @@ tbody tr{cursor:pointer}tbody tr:hover{background:var(--card)}
 .legend{display:flex;gap:14px;color:var(--mu);font-size:12px;padding:4px 0}
 .lg::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;background:var(--mu)}
 .lg.c1::before{background:var(--ac)}.lg.c2::before{background:var(--bad)}.lg.c3::before{background:var(--ok)}
+
+.mo{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px 14px;margin-bottom:10px;max-width:860px}
+.mo.off{opacity:.65}.mo-head{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.mo h4{margin:8px 0 4px}
+.mo-body{white-space:pre-wrap;overflow-wrap:anywhere;max-height:9em;overflow:auto;margin:6px 0}.mo .acts{margin-top:8px}

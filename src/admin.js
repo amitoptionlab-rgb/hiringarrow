@@ -5,6 +5,7 @@ import { config } from './config.js';
 import { q } from './db.js';
 import { auditAdmin } from './lib/audit.js';
 import { insights } from './admin-insights.js';
+import { moderation } from './admin-moderation.js';
 import { report } from './lib/ai-usage.js';
 
 // Operator-only endpoints. Send header: x-admin-key: <ADMIN_KEY>
@@ -17,6 +18,7 @@ admin.use((req, res, next) => {
 
 admin.use(auditAdmin());
 admin.use(insights);
+admin.use(moderation);
 
 admin.get('/ai-usage', async (req, res) => res.json(await report()));
 

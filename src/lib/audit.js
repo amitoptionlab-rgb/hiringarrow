@@ -81,9 +81,9 @@ export const auditAdmin = () => (req, res, next) => {
       actorLabel: label,
       tenantId: req.params?.id,
       success: res.statusCode < 400,
-      targetType: req.params?.id ? 'tenant' : null,
-      targetId: req.params?.id,
-      details: { status: res.statusCode, plan_code: b.plan_code, daily_send_cap: b.daily_send_cap },
+      targetType: req.params?.id ? 'tenant' : req.params?.pid ? req.params.type : null,
+      targetId: req.params?.id || req.params?.pid,
+      details: { status: res.statusCode, act: req.params?.act, plan_code: b.plan_code, daily_send_cap: b.daily_send_cap },
     });
   });
   next();

@@ -6,7 +6,12 @@
 <div id="app" hidden>
 <header><h1>hiringarrow admin</h1><button id="lock" class="ghost">Lock</button></header>
 <div id="stats"></div>
-<nav id="tabs"><button data-tab="accounts" class="on">Accounts</button><button data-tab="alerts">Alerts</button><button data-tab="audit">Audit log</button><button data-tab="trends">Trends</button><button data-tab="ai">AI cost</button></nav>
+<nav id="tabs"><button data-tab="accounts" class="on">Accounts</button><button data-tab="mod">Moderation</button><button data-tab="alerts">Alerts</button><button data-tab="audit">Audit log</button><button data-tab="trends">Trends</button><button data-tab="ai">AI cost</button></nav>
+<section id="v-mod" class="xv" hidden>
+<div class="fbar"><select id="mo-view"><option value="reported">Reported</option><option value="posts">All posts</option><option value="comments">Comments</option><option value="hidden">Hidden</option></select><input id="mo-q" placeholder="Search text, company or email"></div>
+<div id="mo-box"></div>
+<div class="xpager"><button id="mo-prev" class="ghost">Prev</button><button id="mo-next" class="ghost">Next</button></div>
+</section>
 <section id="v-alerts" class="xv" hidden></section>
 <section id="v-audit" class="xv" hidden>
 <div class="fbar"><input id="au-email" placeholder="Email / actor"><input id="au-ip" placeholder="IP"><input id="au-action" placeholder="Action (e.g. POST /admin)"><input id="au-tenant" placeholder="Tenant id (uuid)"><input id="au-from" type="date" title="From"><input id="au-to" type="date" title="To"><button id="au-go">Search</button><button id="au-csv" class="ghost">Export CSV</button></div>
