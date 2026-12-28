@@ -532,3 +532,7 @@ button.cname:hover{text-decoration:underline}
 .pf-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .pf-end{justify-content:flex-end}
 @media (max-width:600px){.pf-two{grid-template-columns:1fr;gap:0}}
+.prof.feed{grid-template-columns:minmax(0,1fr);max-width:680px}
+.feed-tabs{margin-bottom:12px}
+.feed-title{margin:12px 0 4px;overflow-wrap:anywhere}
+.feed-body{margin:12px 0 8px}

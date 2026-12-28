@@ -79,9 +79,10 @@ function authView(mode = 'login') {
 }
 
 // ---------- shell ----------
-const NAV = [['overview', 'Overview'], ['me', 'My profile'], ['campaigns', 'Campaigns'], ['automations', 'Automatic emails'], ['contacts', 'Contacts'], ['consultants', 'Consultants'], ['domains', 'Email domain'], ['plan', 'Plan'], ['settings', 'Settings']];
+const NAV = [['overview', 'Overview'], ['feed', 'Feed'], ['me', 'My profile'], ['campaigns', 'Campaigns'], ['automations', 'Automatic emails'], ['contacts', 'Contacts'], ['consultants', 'Consultants'], ['domains', 'Email domain'], ['plan', 'Plan'], ['settings', 'Settings']];
 const OWNER_PAGES = ['domains', 'plan', 'settings'];
 const ICONS = {
+  feed: 'M4 5h16M4 12h16M4 19h10',
   me: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0',
   overview: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
   campaigns: 'M3 11l18-8-8 18-2-8z',
@@ -649,7 +650,7 @@ async function render() {
     }
     if (route === 'automations' && arg) return await journeyEditor(arg);
     if (route === 'consultants' && arg) return await consultantDetail(arg);
-    await ({ overview, campaigns, automations: journeysList, contacts, domains, plan, settings, consultants: consultantsPage, me: () => profilePage(arg) }[route] || overview)();
+    await ({ overview, campaigns, automations: journeysList, contacts, domains, plan, settings, consultants: consultantsPage, me: () => profilePage(arg), feed: feedPage }[route] || overview)();
   } catch (e) { if (!e.handled) { toast(e.message, true); if (/not found/i.test(e.message)) location.hash = '#/campaigns'; } }
 }
 window.addEventListener('hashchange', () => { const inEd = ed.dirty && $('#cform'), inJr = jr.dirty && $('#jform'); if ((inEd || inJr) && !confirm('You have unsaved changes. Leave this page anyway?')) { history.replaceState(null, '', inEd ? (ed.id ? '#/campaigns/' + ed.id : '#/campaigns/new') : (jr.id ? '#/automations/' + jr.id : '#/automations/new')); return; } render(); });
@@ -1057,6 +1058,48 @@ async function cCompanySave() {
   await cDrawCompany();
 }
 
+// ---------- feed ----------
+function cFeedCard(f) {
+  return `<article class="panel">
+    <div class="prof-row">${cAvatar(f.author_name || f.company, f.author_photo)}<div>${f.author_name ? `<button type="button" class="cname" data-c="person" data-id="${f.author_id}">${esc(f.author_name)}</button> · ` : ''}<button type="button" class="cname" data-c="company" data-id="${f.company_id}">${esc(f.company)}</button>
+    <div class="muted small">${f.author_headline ? esc(f.author_headline) + ' · ' : ''}${cSince(f.created_at)}</div></div></div>
+    ${f.kind === 'job' ? `<h3 class="feed-title"><span class="badge">Job</span> ${esc(f.title)}</h3>` : ''}
+    <p class="prof-about feed-body">${esc(f.body)}</p>
+    ${f.location ? `<p class="muted small">${esc(f.location)}</p>` : ''}
+    <div class="actions">${f.mine ? `<button type="button" class="ghost small" data-c="feed-del" data-id="${f.id}">Delete</button>` : f.contact_email ? `<a href="mailto:${esc(f.contact_email)}?subject=${encodeURIComponent(f.title || 'Your post on HiringArrow')}">Email ${esc(f.company)}</a>` : ''}</div></article>`;
+}
+
+async function feedPage() {
+  const [posts, hot] = await Promise.all([api('/consultants/feed'), api('/consultants/hotlists')]);
+  const show = CS.feed || 'all';
+  const items = [...posts.rows, ...hot.rows.map((h) => ({ ...h, kind: 'hotlist' }))]
+    .filter((x) => show === 'all' || x.kind === show)
+    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  const tab = (k, l) => `<button type="button" class="${show === k ? '' : 'ghost'} small" data-c="feed-tab" data-t="${k}">${l}</button>`;
+  await shell('feed', `<div class="prof feed"><div>
+    <div class="panel"><div class="actions"><button type="button" data-c="feed-new" data-t="job">Post a job</button><button type="button" class="ghost" data-c="tab" data-t="mine" data-go="1">Post a hotlist</button><button type="button" class="ghost" data-c="feed-new" data-t="update">Write an update</button></div></div>
+    ${posts.searched_others ? '' : '<div class="banner">Your account is waiting for approval. Posts from other companies will appear once it is approved.</div>'}
+    <div class="actions feed-tabs">${tab('all', 'All')}${tab('job', 'Jobs')}${tab('hotlist', 'Hotlists')}${tab('update', 'Updates')}</div>
+    ${items.map((x) => (x.kind === 'hotlist' ? cPostCard(x) : cFeedCard(x))).join('') || '<div class="panel"><p class="muted">No posts yet. Be the first to post.</p></div>'}</div></div>`);
+}
+
+function cFeedNew(kind) {
+  const job = kind === 'job';
+  modal(`<h2>${job ? 'Post a job' : 'Write an update'}</h2>
+    <p class="muted small">Approved companies can see this for 30 days. Phone numbers and email addresses are hidden.</p>
+    ${job ? '<label>Job title<input id="fp-title" maxlength="120" placeholder="Java Developer, C2C" autofocus></label><label>Location<input id="fp-location" maxlength="80" placeholder="Dallas, TX or Remote"></label>' : ''}
+    <label>${job ? 'Description' : 'Your update'}<textarea id="fp-body" rows="6" maxlength="2000" style="min-height:120px;font:inherit"></textarea></label>
+    <div class="actions pf-end"><button type="button" class="ghost" data-c="close">Cancel</button><button type="button" data-c="feed-save" data-t="${kind}">Post</button></div>`);
+}
+
+async function cFeedSave(kind) {
+  await api('/consultants/feed', { method: 'POST', body: { kind, title: $('#fp-title')?.value, location: $('#fp-location')?.value, body: $('#fp-body').value } });
+  closeModal();
+  toast('Posted.');
+  CS.feed = 'all';
+  await feedPage();
+}
+
 // ---------- personal profile ----------
 async function profilePage(id) {
   const u = await api('/consultants/people/' + (id || 'me'));
@@ -1336,6 +1379,10 @@ document.addEventListener('click', (ev) => {
   if (c === 'company') { CS.tab = 'company'; CS.company = id; if (location.hash.startsWith('#/consultants')) return busy(null, consultantsPage); location.hash = '#/consultants'; return; }
   if (c === 'person') { location.hash = '#/me/' + id; return; }
   if (c === 'pf-edit') return cProfileEdit();
+  if (c === 'feed-new') return cFeedNew(t.dataset.t);
+  if (c === 'feed-save') return busy(t, () => cFeedSave(t.dataset.t));
+  if (c === 'feed-tab') { CS.feed = t.dataset.t; return busy(null, feedPage); }
+  if (c === 'feed-del') { if (!confirm('Delete this post?')) return; return busy(t, async () => { await api('/consultants/feed/' + id, { method: 'DELETE' }); toast('Deleted.'); await feedPage(); }); }
   if (c === 'pf-save') return busy(t, cProfileSave);
   if (c === 'co-save') return busy(t, cCompanySave);
   if (c === 'tab') { CS.company = null; CS.tab = t.dataset.t; if (t.dataset.go) { location.hash = '#/consultants'; return; } return busy(null, consultantsPage); }
@@ -1349,7 +1396,7 @@ document.addEventListener('click', (ev) => {
   if (c === 'post') return cPostOpen();
   if (c === 'post-make') return busy(t, cPostMake);
   if (c === 'feed') return busy(t, cRunFeed);
-  if (c === 'post-del') { if (!confirm('Delete this post?')) return; return busy(t, async () => { await api('/consultants/hotlists/' + id, { method: 'DELETE' }); await ($('#hf-results') ? cRunFeed() : cDrawCompany()); }); }
+  if (c === 'post-del') { if (!confirm('Delete this post?')) return; return busy(t, async () => { await api('/consultants/hotlists/' + id, { method: 'DELETE' }); await ($('#hf-results') ? cRunFeed() : $('.feed') ? feedPage() : $('.prof') ? profilePage() : cDrawCompany()); }); }
   if (c === 'view') { window.open('#/consultants/' + id, '_blank'); return; }
   if (c === 'search') return busy(t, () => cRunSearch(1));
   if (c === 'match') return busy(t, cRunMatch);

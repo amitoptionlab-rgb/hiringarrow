@@ -424,6 +424,40 @@ consultants.get('/hotlists', searchLimiter, async (req, res) => {
   res.json({ rows: rows.map((h) => (h.mine ? h : { ...h, people: h.people.map((x) => ({ ...x, full_name: maskName(x.full_name) })) })), searched_others: others });
 });
 
+// ---------- job and update posts ----------
+const MAX_LIVE_FEED = 10;
+consultants.post('/feed', postLimiter, async (req, res) => {
+  const b = req.body || {};
+  if (!await canSeeOthers(req)) throw new HttpError(403, 'You can post once your account is approved.');
+  const kind = b.kind === 'job' ? 'job' : 'update';
+  const title = kind === 'job' ? redact(txt(b.title, 120)) || bad('Add the job title.') : '';
+  const body = redact(txt(b.body, 2000)) || bad('Write something first.');
+  const { rows: [{ n }] } = await q('SELECT count(*)::int AS n FROM feed_posts WHERE created_by = $1 AND expires_at > now()', [req.user.uid]);
+  if (n >= MAX_LIVE_FEED) bad(`You already have ${MAX_LIVE_FEED} live posts. Delete one first.`);
+  const { rows: [r] } = await q('INSERT INTO feed_posts (tenant_id, created_by, kind, title, body, location) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id',
+    [tid(req), req.user.uid, kind, title, body, redact(txt(b.location, 80)) || '']);
+  res.status(201).json({ id: r.id });
+});
+
+consultants.get('/feed', searchLimiter, async (req, res) => {
+  const others = await canSeeOthers(req);
+  const { rows } = await q(`SELECT f.id, f.kind, f.title, f.body, f.location, f.created_at, f.tenant_id AS company_id, t.name AS company,
+      f.created_by AS author_id, up.full_name AS author_name, up.headline AS author_headline, up.photo AS author_photo,
+      cp.contact_email, (f.tenant_id = $1) AS mine
+    FROM feed_posts f JOIN tenants t ON t.id = f.tenant_id
+    LEFT JOIN user_profiles up ON up.user_id = f.created_by
+    LEFT JOIN company_profiles cp ON cp.tenant_id = f.tenant_id
+    WHERE f.expires_at > now() AND (f.tenant_id = $1${others ? " OR t.status = 'active'" : ''})
+    ORDER BY f.created_at DESC LIMIT 50`, [tid(req)]);
+  res.json({ rows, searched_others: others });
+});
+
+consultants.delete('/feed/:id', async (req, res) => {
+  const { rowCount } = await q('DELETE FROM feed_posts WHERE id = $1 AND tenant_id = $2', [uuid(req.params.id), tid(req)]);
+  if (!rowCount) throw new HttpError(404, 'Post not found.');
+  res.json({ ok: true });
+});
+
 // ---------- personal profile ----------
 consultants.get('/people/:id', searchLimiter, async (req, res) => {
   const id = req.params.id === 'me' ? req.user.uid : uuid(req.params.id);
