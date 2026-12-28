@@ -547,3 +547,5 @@ button.cname:hover{text-decoration:underline}
 .feed-foot{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
 .feed-me{text-align:center;display:flex;flex-direction:column;align-items:center;gap:6px}
 @media (max-width:1000px){.prof.feed{grid-template-columns:minmax(0,1fr);max-width:640px}.feed aside{display:none}}
+.feed-facts{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px;font-weight:600;font-size:.9rem}
+.feed-fit{margin-top:10px;padding:8px 12px;border-left:3px solid var(--green);background:var(--hover);overflow-wrap:anywhere}
