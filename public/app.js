@@ -1062,15 +1062,22 @@ async function profilePage(id) {
   const u = await api('/consultants/people/' + (id || 'me'));
   CS.me = u; CS.photo = u.photo;
   // Posts need an approved account, so a pending one still sees the profile.
-  const posts = await api('/consultants/hotlists?company=' + u.company_id).then((r) => r.rows.filter((h) => h.author_id === u.id), () => []);
+  const all = await api('/consultants/hotlists').then((r) => r.rows, () => []);
+  const posts = all.filter((h) => h.author_id === u.id), others = all.filter((h) => h.author_id !== u.id).slice(0, 4);
   const name = u.full_name || (u.mine ? 'Add your name' : u.company);
-  await shell('me', `<div class="prof"><div class="panel prof-top"><div class="prof-cover"></div>
-    <div class="prof-body"><div class="prof-photo">${cAvatar(u.full_name || u.company, u.photo, 128)}</div>
-    <h1>${esc(name)}</h1>${u.headline ? `<p class="prof-headline">${esc(u.headline)}</p>` : ''}
+  const steps = [['Photo', u.photo], ['Name', u.full_name], ['Headline', u.headline], ['Location', u.location], ['About', u.about]];
+  const done = steps.filter((x) => x[1]).length;
+  const strength = u.mine && done < steps.length ? `<div class="panel"><h3>Complete your profile</h3><p class="muted small">${done} of ${steps.length} added</p><progress max="${steps.length}" value="${done}"></progress>
+    <ul class="prof-steps">${steps.map(([label, v]) => `<li class="${v ? 'done' : ''}">${label}</li>`).join('')}</ul><button type="button" class="ghost" data-c="pf-edit">Add details</button></div>` : '';
+  await shell('me', `<div class="prof"><div class="prof-main"><div class="panel prof-top"><div class="prof-cover"></div>
+    <div class="prof-body"><div class="prof-photo">${cAvatar(u.full_name || u.company, u.photo, 112)}</div>
+    <h1>${esc(name)}</h1>${u.headline ? `<p class="prof-headline">${esc(u.headline)}</p>` : u.mine ? '<p class="muted">Add a headline, for example: Bench Sales Recruiter | Java, AWS</p>' : ''}
     <p class="muted small">${u.location ? esc(u.location) + ' · ' : ''}<button type="button" class="cname" data-c="company" data-id="${u.company_id}">${esc(u.company)}</button></p>
-    ${u.mine ? `<div class="actions"><button type="button" data-c="pf-edit">${u.full_name ? 'Edit profile' : 'Create your profile'}</button></div>` : ''}</div></div>
-    <div class="panel"><h2>About</h2>${u.about ? `<p class="prof-about">${esc(u.about)}</p>` : `<p class="muted">${u.mine ? 'Tell others what you work on. Use Edit profile to add it.' : 'Nothing added yet.'}</p>`}</div>
-    <h2>Hotlists posted</h2>${posts.length ? posts.map(cPostCard).join('') : '<div class="panel"><p class="muted">No live hotlists.</p></div>'}</div>`);
+    ${u.mine ? `<div class="actions"><button type="button" data-c="pf-edit">${u.full_name ? 'Edit profile' : 'Create your profile'}</button><button type="button" class="ghost" data-c="tab" data-t="mine" data-go="1">Post a hotlist</button></div>` : ''}</div></div>
+    ${u.about ? `<div class="panel"><h2>About</h2><p class="prof-about">${esc(u.about)}</p></div>` : ''}
+    <h2>${u.mine ? 'Your hotlists' : 'Hotlists'}</h2>${posts.length ? posts.map(cPostCard).join('') : `<div class="panel"><p class="muted">${u.mine ? 'You have no live hotlist. Post one so recruiters can see your bench.' : 'No live hotlists.'}</p></div>`}</div>
+    <aside>${strength}<div class="panel"><h3>Company</h3><div class="prof-row">${cAvatar(u.company)}<button type="button" class="cname" data-c="company" data-id="${u.company_id}">${esc(u.company)}</button></div></div>
+    ${others.length ? `<div class="panel"><h3>Latest hotlists</h3>${others.map((h) => `<div class="prof-item"><button type="button" class="cname" data-c="company" data-id="${h.company_id}">${esc(h.company)}</button><div class="small">${esc(h.title)}</div></div>`).join('')}</div>` : ''}</aside></div>`);
 }
 
 function cProfileEdit() {
@@ -1325,7 +1332,7 @@ document.addEventListener('click', (ev) => {
   if (c === 'pf-edit') return cProfileEdit();
   if (c === 'pf-save') return busy(t, cProfileSave);
   if (c === 'co-save') return busy(t, cCompanySave);
-  if (c === 'tab') { CS.company = null; CS.tab = t.dataset.t; return busy(null, consultantsPage); }
+  if (c === 'tab') { CS.company = null; CS.tab = t.dataset.t; if (t.dataset.go) { location.hash = '#/consultants'; return; } return busy(null, consultantsPage); }
   if (c === 'new') return cOpenForm(null);
   if (c === 'bulk') return cBulkOpen();
   if (c === 'bulk-go') return busy(t, cBulkRun);
