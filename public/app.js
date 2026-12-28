@@ -96,11 +96,15 @@ const ICONS = {
 const icon = (k) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[k]}"/></svg>`;
 const isMember = () => me?.role === 'member';
 async function shell(route, html) {
+  const pages = NAV.filter(([k]) => !isMember() || !OWNER_PAGES.includes(k));
+  const link = ([k, l]) => `<a href="#/${k}" class="${route === k ? 'on' : ''}" ${route === k ? 'aria-current="page"' : ''}>${icon(k)}<span>${l}</span></a>`;
   $('#app').innerHTML = `<div class="shell"><nav class="rail" aria-label="Main"><div class="brand">HiringArrow</div>
-    ${NAV.filter(([k]) => !isMember() || !OWNER_PAGES.includes(k)).map(([k, l]) => `${k === 'domains' ? '<hr>' : ''}<a href="#/${k}" class="${route === k ? 'on' : ''}" ${route === k ? 'aria-current="page"' : ''}>${icon(k)}${l}</a>`).join('')}
-    <div class="sp"></div><div class="tools"><button class="ghost small" data-act="palette">Search &amp; jump <span class="kbd">Ctrl K</span></button>
+    ${pages.filter(([k]) => !OWNER_PAGES.includes(k)).map(link).join('')}
+    <details class="more"><summary class="${OWNER_PAGES.includes(route) ? 'on' : ''}">${icon('settings')}<span>More</span></summary><div class="menu">
+    ${pages.filter(([k]) => OWNER_PAGES.includes(k)).map(link).join('')}
+    <div class="tools"><button class="ghost small" data-act="palette">Search &amp; jump <span class="kbd">Ctrl K</span></button>
     <button class="ghost small" data-act="theme">${getTheme() === 'dark' ? 'Light mode' : 'Dark mode'}</button></div>
-    <div class="who">${esc(me.name)}<br>${esc(me.email)}</div><button class="ghost" data-act="logout">Log out</button></nav>
+    <div class="who">${esc(me.name)}<br>${esc(me.email)}</div><button class="ghost" data-act="logout">Log out</button></div></details></nav>
     <main id="main">${html}</main></div>`;
 }
 const skeleton = () => { const m = $('#main'); if (m) m.innerHTML = '<div class="skeleton" aria-busy="true"><i></i><i></i><i></i></div>'; };
@@ -1198,15 +1202,20 @@ async function feedPage() {
   for (const x of CS.feedItems) for (const t of new Set([...`${x.title} ${x.body || ''}`.matchAll(HASHTAG)].map((m) => m[2].toLowerCase()))) tags[t] = (tags[t] || 0) + 1;
   const trending = Object.entries(tags).sort((a, b) => b[1] - a[1]).slice(0, 8);
   const name = me.full_name || me.company, under = me.headline || (me.full_name ? me.company : '');
-  await shell('feed', `<div class="prof feed"><div>
+  const jobs = CS.feedItems.filter((x) => x.kind === 'job').slice(0, 5);
+  const short = (k, l) => `<button type="button" data-c="feed-tab" data-t="${k}" class="ghost feed-short">${l} <span></span></button>`;
+  await shell('feed', `<div class="prof feed">
+    <aside class="feed-left"><div class="panel feed-me"><div class="prof-cover"></div>${cAvatar(name, me.photo, 72)}<button type="button" class="cname" data-c="person" data-id="${me.id}">${esc(name)}</button>${under ? `<div class="muted small">${esc(under)}</div>` : ''}${me.location ? `<div class="muted small">${esc(me.location)}</div>` : ''}
+      <div class="feed-stats"><div><b>${CS.feedItems.filter((x) => x.mine).length}</b>your live posts</div><div><b>${CS.bench.length}</b>on your bench</div></div></div>
+    <div class="panel feed-links">${short('saved', 'Saved posts')}${short('fit', 'Jobs for my bench')}<button type="button" class="ghost feed-short" data-c="tab" data-t="mine" data-go="1">My hotlists</button><a class="feed-short" href="#/consultants">My consultants</a></div></aside>
+    <div class="feed-center">
     <div class="panel feed-composer"><div class="prof-row">${cAvatar(name, me.photo)}<button type="button" class="feed-start" data-c="feed-new" data-t="update">Share an update…</button></div>
     <div class="feed-make"><button type="button" class="ghost feed-act" data-c="feed-new" data-t="job">${icon('consultants')}Post a job</button><button type="button" class="ghost feed-act" data-c="tab" data-t="mine" data-go="1">${icon('contacts')}Post a hotlist</button></div></div>
     ${posts.searched_others ? '' : '<div class="banner">Your account is waiting for approval. Posts from other companies will appear once it is approved.</div>'}
     <div class="feed-bar"><input type="search" id="feed-q" aria-label="Search posts" placeholder="Search by skill, title, city or company" value="${esc(CS.feedQ || '')}">
     <div class="tabs">${tab('all', 'All')}${tab('job', 'Jobs')}${tab('hotlist', 'Hotlists')}${tab('update', 'Updates')}${tab('fit', 'For my bench')}${tab('saved', 'Saved')}</div></div>
     <div id="feed-list"></div></div>
-    <aside><div class="panel feed-me"><div class="prof-cover"></div>${cAvatar(name, me.photo, 64)}<button type="button" class="cname" data-c="person" data-id="${me.id}">${esc(name)}</button>${under ? `<div class="muted small">${esc(under)}</div>` : ''}
-      <div class="feed-stats"><div><b>${CS.feedItems.filter((x) => x.mine).length}</b>your live posts</div><div><b>${CS.bench.length}</b>on your bench</div></div></div>
+    <aside>${jobs.length ? `<div class="panel"><h3>Latest jobs</h3>${jobs.map((j) => `<button type="button" class="ghost feed-news" data-c="feed-skill" data-t="${esc(j.title)}"><b>${esc(j.title)}</b><span>${esc(j.company)} · ${cSince(j.created_at)}</span></button>`).join('')}</div>` : ''}
     ${top.length ? `<div class="panel"><h3>Skills in demand</h3><div class="feed-demand">${top.map(([k, n]) => `<button type="button" class="ghost" data-c="feed-skill" data-t="${esc(k)}">${esc(k)} <span>${n}</span></button>`).join('')}</div></div>` : ''}
     ${trending.length ? `<div class="panel"><h3>Trending hashtags</h3><div class="feed-demand">${trending.map(([k, n]) => `<button type="button" class="ghost" data-c="feed-skill" data-t="#${esc(k)}">#${esc(k)} <span>${n}</span></button>`).join('')}</div></div>` : ''}</aside></div>`);
   cFeedList();
@@ -1517,6 +1526,8 @@ document.addEventListener('keydown', (ev) => {
 });
 
 document.addEventListener('click', (ev) => {
+  const menu = $('details.more[open]');
+  if (menu && (!menu.contains(ev.target) || ev.target.closest('a, button'))) menu.open = false;
   const t = ev.target.closest('[data-c]'); if (!t) return;
   const { c, id } = t.dataset;
   if (c === 'close') return closeModal();
@@ -1527,7 +1538,7 @@ document.addEventListener('click', (ev) => {
   if (c === 'feed-save') return busy(t, () => cFeedSave(t.dataset.t));
   if (c === 'feed-tab') { CS.feed = t.dataset.t; return cFeedList(); }
   if (c.startsWith('post-') && t.dataset.k || c === 'comment-del') return busy(t, () => cPostAction(c, t.dataset.k, id));
-  if (c === 'feed-skill') { CS.feedQ = t.dataset.t; if (!$('#feed-q')) { location.hash = '#/feed'; return; } $('#feed-q').value = CS.feedQ; return cFeedList(); }
+  if (c === 'feed-skill') { CS.feed = 'all'; CS.feedQ = t.dataset.t; if (!$('#feed-q')) { location.hash = '#/feed'; return; } $('#feed-q').value = CS.feedQ; return cFeedList(); }
   if (c === 'feed-more') { const open = !t.previousElementSibling.classList.toggle('clamp'); t.textContent = open ? 'See less' : 'See more'; t.setAttribute('aria-expanded', open); return; }
   if (c === 'feed-copy') return navigator.clipboard.writeText(cPostText(CS.feedItems.find((x) => x.id === id))).then(() => toast('Copied.'), () => toast('Could not copy.', true));
   if (c === 'feed-match') { CS.jdFromFeed = cPostText(CS.feedItems.find((x) => x.id === id)); CS.tab = 'match'; CS.company = null; location.hash = '#/consultants'; return; }
