@@ -1065,16 +1065,20 @@ async function profilePage(id) {
   const all = await api('/consultants/hotlists').then((r) => r.rows, () => []);
   const posts = all.filter((h) => h.author_id === u.id), others = all.filter((h) => h.author_id !== u.id).slice(0, 4);
   const name = u.full_name || (u.mine ? 'Add your name' : u.company);
+  const bench = u.mine ? await api('/consultants/mine').catch(() => null) : null;
+  const benchBox = bench ? `<div class="panel"><div class="prof-head"><h2>Your bench (${bench.total})</h2><button type="button" class="ghost small" data-c="tab" data-t="mine" data-go="1">${bench.total ? 'See all' : 'Add consultant'}</button></div>
+    ${bench.rows.length ? bench.rows.slice(0, 5).map((x) => `<div class="prof-item"><button type="button" class="cname" data-c="view" data-id="${x.id}">${esc(x.full_name)}</button> <span class="muted small">${esc(x.title)}</span><div>${cChips((x.skills || []).slice(0, 6))}</div></div>`).join('') : '<p class="muted">Add consultants to build your bench.</p>'}</div>` : '';
   const steps = [['Photo', u.photo], ['Name', u.full_name], ['Headline', u.headline], ['Location', u.location], ['About', u.about]];
   const done = steps.filter((x) => x[1]).length;
   const strength = u.mine && done < steps.length ? `<div class="panel"><h3>Complete your profile</h3><p class="muted small">${done} of ${steps.length} added</p><progress max="${steps.length}" value="${done}"></progress>
-    <ul class="prof-steps">${steps.map(([label, v]) => `<li class="${v ? 'done' : ''}">${label}</li>`).join('')}</ul><button type="button" class="ghost" data-c="pf-edit">Add details</button></div>` : '';
+    <ul class="prof-steps">${steps.map(([label, v]) => `<li>${v ? `<span class="muted">✓ ${label}</span>` : `<button type="button" class="cname" data-c="pf-edit">+ Add ${label.toLowerCase()}</button>`}</li>`).join('')}</ul></div>` : '';
   await shell('me', `<div class="prof"><div class="prof-main"><div class="panel prof-top"><div class="prof-cover"></div>
     <div class="prof-body"><div class="prof-photo">${cAvatar(u.full_name || u.company, u.photo, 112)}</div>
     <h1>${esc(name)}</h1>${u.headline ? `<p class="prof-headline">${esc(u.headline)}</p>` : u.mine ? '<p class="muted">Add a headline, for example: Bench Sales Recruiter | Java, AWS</p>' : ''}
     <p class="muted small">${u.location ? esc(u.location) + ' · ' : ''}<button type="button" class="cname" data-c="company" data-id="${u.company_id}">${esc(u.company)}</button></p>
     ${u.mine ? `<div class="actions"><button type="button" data-c="pf-edit">${u.full_name ? 'Edit profile' : 'Create your profile'}</button><button type="button" class="ghost" data-c="tab" data-t="mine" data-go="1">Post a hotlist</button></div>` : ''}</div></div>
     ${u.about ? `<div class="panel"><h2>About</h2><p class="prof-about">${esc(u.about)}</p></div>` : ''}
+    ${benchBox}
     <h2>${u.mine ? 'Your hotlists' : 'Hotlists'}</h2>${posts.length ? posts.map(cPostCard).join('') : `<div class="panel"><p class="muted">${u.mine ? 'You have no live hotlist. Post one so recruiters can see your bench.' : 'No live hotlists.'}</p></div>`}</div>
     <aside>${strength}<div class="panel"><h3>Company</h3><div class="prof-row">${cAvatar(u.company)}<button type="button" class="cname" data-c="company" data-id="${u.company_id}">${esc(u.company)}</button></div></div>
     ${others.length ? `<div class="panel"><h3>Latest hotlists</h3>${others.map((h) => `<div class="prof-item"><button type="button" class="cname" data-c="company" data-id="${h.company_id}">${esc(h.company)}</button><div class="small">${esc(h.title)}</div></div>`).join('')}</div>` : ''}</aside></div>`);
