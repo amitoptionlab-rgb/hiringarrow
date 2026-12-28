@@ -637,3 +637,19 @@ button.cname:hover{text-decoration:underline}
 
 /* ---------- sky and mint vector background (light mode only) ---------- */
 :root:root:not([data-theme=dark]) body:has(.shell){background:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNjAwIDkwMCIgcHJlc2VydmVBc3BlY3RSYXRpbz0ieE1pZFlNYXggc2xpY2UiPjxwYXRoIGZpbGw9IiNjZmU0ZmYiIG9wYWNpdHk9Ii40NSIgZD0iTTAgNzAwQzIyMCA2MTAgNDIwIDY1MCA2NDAgNzQwUzEwNjAgODUwIDEzMDAgNzYwUzE1MjAgNjkwIDE2MDAgNzAwVjkwMEgwWiIvPjxwYXRoIGZpbGw9IiNkNWYzZTYiIG9wYWNpdHk9Ii40NSIgZD0iTTAgODAwQzI2MCA3MjAgNTAwIDc5MCA3NjAgODM1UzEyODAgODcwIDE2MDAgNzkwVjkwMEgwWiIvPjxwYXRoIGZpbGw9IiNjZmU0ZmYiIG9wYWNpdHk9Ii40NSIgZD0iTTAgMEg1MjBDNDMwIDExMCAzMjAgMTEwIDIzMCAxOTBTMTEwIDMyMCAwIDMzMFoiLz48L3N2Zz4=) center bottom/cover no-repeat fixed,#f8fbff}
+
+/* ---------- premium look ---------- */
+.shell .panel{transition:box-shadow .2s,transform .2s,border-color .2s}
+:root:root .shell .feed .panel{border-radius:14px;box-shadow:0 1px 2px rgba(19,42,67,.06),0 8px 24px -16px rgba(19,42,67,.22)}
+:root:root .shell .feed .feed-card:hover{transform:translateY(-2px);border-color:#9cc3ee;box-shadow:0 18px 36px -20px rgba(31,95,168,.45)}
+:root:root:root .shell .prof-cover{background:linear-gradient(120deg,#16324f 0%,#1f5fa8 55%,#2f9d9a 100%)}
+.shell .feed .prof-row>:first-child,.shell .feed-me .prof-cover+*{box-shadow:0 0 0 2px var(--panel),0 0 0 4px rgba(255,153,51,.55);border-radius:50%}
+.shell .feed-demand button,.shell .feed-short,.shell .feed-news,.shell .feed-act{transition:background-color .15s,border-color .15s,color .15s,transform .15s}
+:root:root .shell main .feed-demand button:hover{transform:translateY(-1px)}
+:root:root .shell main .feed-short:hover{transform:translateX(3px)}
+@media (min-width:821px){
+  :root:root .shell .rail{background:rgba(19,42,67,.86);box-shadow:0 8px 24px -16px rgba(0,0,0,.5)}
+  :root:root[data-theme=dark] .shell .rail{background:rgba(27,30,34,.82)}
+  .shell .rail::before{content:"";position:absolute;inset:0;z-index:-1;-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+}
+@media (prefers-reduced-motion:reduce){.shell .panel,.shell .feed *{transition:none!important}:root:root .shell .feed .feed-card:hover,:root:root .shell main .feed-short:hover,:root:root .shell main .feed-demand button:hover{transform:none}}
