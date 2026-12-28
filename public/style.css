@@ -634,3 +634,6 @@ button.cname:hover{text-decoration:underline}
 :root:root[data-theme=dark] .shell .prof-cover{background:#1d3a5f}
 :root:root[data-theme=dark] .shell main input,:root:root[data-theme=dark] .shell main select,:root:root[data-theme=dark] .shell main textarea{border-color:#444b54;background:#15181b}
 :root:root[data-theme=dark] dialog,:root:root[data-theme=dark] .modal .panel{background:#1b1e22}
+
+/* ---------- sky and mint vector background (light mode only) ---------- */
+:root:root:not([data-theme=dark]) body:has(.shell){background:url(data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxNjAwIDkwMCIgcHJlc2VydmVBc3BlY3RSYXRpbz0ieE1pZFlNYXggc2xpY2UiPjxwYXRoIGZpbGw9IiNjZmU0ZmYiIG9wYWNpdHk9Ii40NSIgZD0iTTAgNzAwQzIyMCA2MTAgNDIwIDY1MCA2NDAgNzQwUzEwNjAgODUwIDEzMDAgNzYwUzE1MjAgNjkwIDE2MDAgNzAwVjkwMEgwWiIvPjxwYXRoIGZpbGw9IiNkNWYzZTYiIG9wYWNpdHk9Ii40NSIgZD0iTTAgODAwQzI2MCA3MjAgNTAwIDc5MCA3NjAgODM1UzEyODAgODcwIDE2MDAgNzkwVjkwMEgwWiIvPjxwYXRoIGZpbGw9IiNjZmU0ZmYiIG9wYWNpdHk9Ii40NSIgZD0iTTAgMEg1MjBDNDMwIDExMCAzMjAgMTEwIDIzMCAxOTBTMTEwIDMyMCAwIDMzMFoiLz48L3N2Zz4=) center bottom/cover no-repeat fixed,#f8fbff}
