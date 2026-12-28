@@ -411,15 +411,41 @@ consultants.get('/hotlists', searchLimiter, async (req, res) => {
   const st = txt(req.query.state, 60);
   if (st) match += ` AND lower(c.state) = ${add(st.toLowerCase())}`;
   if (req.query.company) match += ` AND h.tenant_id = ${add(uuid(req.query.company))}`;
-  const { rows } = await q(`SELECT h.id, h.title, h.created_at, h.expires_at, t.name AS company, h.tenant_id AS company_id, (h.tenant_id = $1) AS mine,
+  const { rows } = await q(`SELECT h.id, h.title, h.created_at, h.expires_at, t.name AS company, h.tenant_id AS company_id,
+      h.created_by AS author_id, up.full_name AS author_name, up.headline AS author_headline, up.photo AS author_photo, (h.tenant_id = $1) AS mine,
       json_agg(json_build_object('id', c.id, 'full_name', c.full_name, 'title', c.title, 'skills', c.skills, 'experience_yrs', c.experience_yrs,
         'work_auth', c.work_auth, 'city', c.city, 'state', c.state, 'remote_ok', c.remote_ok) ORDER BY c.full_name) AS people
     FROM hotlist_posts h
     JOIN tenants t ON t.id = h.tenant_id
+    LEFT JOIN user_profiles up ON up.user_id = h.created_by
     JOIN consultants c ON c.id = ANY(h.consultant_ids) AND c.tenant_id = h.tenant_id AND c.visibility = 'public' AND c.status = 'available'
     WHERE h.expires_at > now() AND (h.tenant_id = $1${others ? " OR t.status = 'active'" : ''})${match}
-    GROUP BY h.id, t.name ORDER BY h.created_at DESC LIMIT 50`, p);
+    GROUP BY h.id, t.name, up.user_id ORDER BY h.created_at DESC LIMIT 50`, p);
   res.json({ rows: rows.map((h) => (h.mine ? h : { ...h, people: h.people.map((x) => ({ ...x, full_name: maskName(x.full_name) })) })), searched_others: others });
+});
+
+// ---------- personal profile ----------
+consultants.get('/people/:id', searchLimiter, async (req, res) => {
+  const id = req.params.id === 'me' ? req.user.uid : uuid(req.params.id);
+  const { rows: [u] } = await q(`SELECT u.id, t.id AS company_id, t.name AS company, t.status, coalesce(p.full_name, '') AS full_name,
+      coalesce(p.headline, '') AS headline, coalesce(p.location, '') AS location, coalesce(p.about, '') AS about, coalesce(p.photo, '') AS photo
+    FROM users u JOIN tenants t ON t.id = u.tenant_id LEFT JOIN user_profiles p ON p.user_id = u.id WHERE u.id = $1`, [id]);
+  const sameCompany = u && u.company_id === tid(req);
+  // Another company sees a person only if both accounts are approved and the person has filled a profile.
+  if (!u || (!sameCompany && (!u.full_name || u.status !== 'active' || !await canSeeOthers(req)))) throw new HttpError(404, 'Profile not found.');
+  const { status: _s, ...pub } = u;
+  res.json({ ...pub, mine: u.id === req.user.uid });
+});
+
+consultants.put('/people/me', postLimiter, async (req, res) => {
+  const b = req.body || {};
+  const name = txt(b.full_name, 80) || bad('Enter your name.');
+  const photo = String(b.photo || '');
+  if (photo && (photo.length > 60000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(photo))) bad('That photo could not be used.');
+  await q(`INSERT INTO user_profiles (user_id, full_name, headline, location, about, photo) VALUES ($1, $2, $3, $4, $5, $6)
+    ON CONFLICT (user_id) DO UPDATE SET full_name = $2, headline = $3, location = $4, about = $5, photo = $6, updated_at = now()`,
+    [req.user.uid, name, redact(txt(b.headline, 120) || ''), txt(b.location, 80) || '', txt(b.about, 1000) || '', photo]);
+  res.json({ ok: true });
 });
 
 // ---------- company profile ----------
