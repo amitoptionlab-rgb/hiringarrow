@@ -1084,13 +1084,18 @@ async function profilePage(id) {
 function cProfileEdit() {
   const u = CS.me;
   modal(`<h2>Edit profile</h2>
-    <p class="muted small">Other approved companies can see everything you enter here, including the photo.</p>
-    <label>Photo<input type="file" id="pf-photo" accept="image/*"></label>
-    <label>Full name<input id="pf-name" maxlength="80" value="${esc(u.full_name)}"></label>
+    <p class="muted small">Approved companies can see these details and your photo.</p>
+    <div class="pf-pic"><div id="pf-preview">${cAvatar(u.full_name || u.company, u.photo, 72)}</div>
+      <label class="pf-file">${u.photo ? 'Change photo' : 'Upload photo'}<input type="file" id="pf-photo" accept="image/*" class="pf-hide"></label></div>
+    <div class="pf-two"><label>Full name<input id="pf-name" maxlength="80" value="${esc(u.full_name)}" autofocus></label>
+      <label>Location<input id="pf-location" maxlength="80" value="${esc(u.location)}" placeholder="Dallas, TX"></label></div>
     <label>Headline<input id="pf-headline" maxlength="120" value="${esc(u.headline)}" placeholder="Bench Sales Recruiter | Java, .NET, AWS"></label>
-    <label>Location<input id="pf-location" maxlength="80" value="${esc(u.location)}"></label>
-    <label>About<textarea id="pf-about" rows="4" style="min-height:110px" maxlength="1000">${esc(u.about)}</textarea></label>
-    <div class="actions"><button type="button" data-c="pf-save">Save</button><button type="button" class="ghost" data-c="close">Cancel</button></div>`);
+    <label>About<textarea id="pf-about" rows="3" maxlength="1000" style="min-height:84px;font:inherit" placeholder="What you place, and where">${esc(u.about)}</textarea></label>
+    <div class="actions pf-end"><button type="button" class="ghost" data-c="close">Cancel</button><button type="button" data-c="pf-save">Save</button></div>`);
+  $('#pf-photo').addEventListener('change', async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    try { $('#pf-preview').innerHTML = cAvatar('', await cSquarePhoto(file), 72); } catch (err) { toast(err.message, true); }
+  });
 }
 
 // Centre-crops to a 200px JPEG in the browser, so only a small file is stored.
