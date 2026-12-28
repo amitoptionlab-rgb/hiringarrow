@@ -532,7 +532,18 @@ button.cname:hover{text-decoration:underline}
 .pf-two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .pf-end{justify-content:flex-end}
 @media (max-width:600px){.pf-two{grid-template-columns:1fr;gap:0}}
-.prof.feed{grid-template-columns:minmax(0,1fr);max-width:680px}
-.feed-tabs{margin-bottom:12px}
-.feed-title{margin:12px 0 4px;overflow-wrap:anywhere}
-.feed-body{margin:12px 0 8px}
+.prof.feed{grid-template-columns:minmax(0,640px) 280px;justify-content:center;max-width:960px}
+.feed .prof-row>div{min-width:0}
+.feed-start,.feed-start:hover{flex:1;text-align:left;background:var(--field)!important;color:var(--muted)!important;border:1px solid var(--line);border-radius:24px;padding:12px 18px}
+.feed-start:hover{border-color:var(--teal)}
+.feed-make{display:flex;gap:10px;margin-top:12px}
+.feed-make button{flex:1}
+#feed-q{margin:0 0 12px}
+.feed-kind{margin-left:auto}
+.feed-title{margin:14px 0 2px;font-size:1.15rem!important;overflow-wrap:anywhere}
+.feed-skills{margin-top:10px}
+.feed-body{margin:12px 0 6px}
+.feed-body.clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
+.feed-foot{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border-top:1px solid var(--line);padding-top:12px;margin-top:12px}
+.feed-me{text-align:center;display:flex;flex-direction:column;align-items:center;gap:6px}
+@media (max-width:1000px){.prof.feed{grid-template-columns:minmax(0,1fr);max-width:640px}.feed aside{display:none}}
