@@ -1060,22 +1060,29 @@ async function cCompanySave() {
 // ---------- personal profile ----------
 async function profilePage(id) {
   const u = await api('/consultants/people/' + (id || 'me'));
-  CS.photo = u.photo;
-  const name = u.full_name || (u.mine ? 'Add your name' : '');
-  const edit = u.mine ? `<details class="panel"${u.full_name ? '' : ' open'}><summary><b>${u.full_name ? 'Edit profile' : 'Create your profile'}</b></summary>
+  CS.me = u; CS.photo = u.photo;
+  // Posts need an approved account, so a pending one still sees the profile.
+  const posts = await api('/consultants/hotlists?company=' + u.company_id).then((r) => r.rows.filter((h) => h.author_id === u.id), () => []);
+  const name = u.full_name || (u.mine ? 'Add your name' : u.company);
+  await shell('me', `<div class="prof"><div class="panel prof-top"><div class="prof-cover"></div>
+    <div class="prof-body"><div class="prof-photo">${cAvatar(u.full_name || u.company, u.photo, 128)}</div>
+    <h1>${esc(name)}</h1>${u.headline ? `<p class="prof-headline">${esc(u.headline)}</p>` : ''}
+    <p class="muted small">${u.location ? esc(u.location) + ' · ' : ''}<button type="button" class="cname" data-c="company" data-id="${u.company_id}">${esc(u.company)}</button></p>
+    ${u.mine ? `<div class="actions"><button type="button" data-c="pf-edit">${u.full_name ? 'Edit profile' : 'Create your profile'}</button></div>` : ''}</div></div>
+    <div class="panel"><h2>About</h2>${u.about ? `<p class="prof-about">${esc(u.about)}</p>` : `<p class="muted">${u.mine ? 'Tell others what you work on. Use Edit profile to add it.' : 'Nothing added yet.'}</p>`}</div>
+    <h2>Hotlists posted</h2>${posts.length ? posts.map(cPostCard).join('') : '<div class="panel"><p class="muted">No live hotlists.</p></div>'}</div>`);
+}
+
+function cProfileEdit() {
+  const u = CS.me;
+  modal(`<h2>Edit profile</h2>
     <p class="muted small">Other approved companies can see everything you enter here, including the photo.</p>
     <label>Photo<input type="file" id="pf-photo" accept="image/*"></label>
     <label>Full name<input id="pf-name" maxlength="80" value="${esc(u.full_name)}"></label>
     <label>Headline<input id="pf-headline" maxlength="120" value="${esc(u.headline)}" placeholder="Bench Sales Recruiter | Java, .NET, AWS"></label>
     <label>Location<input id="pf-location" maxlength="80" value="${esc(u.location)}"></label>
-    <label>About<textarea id="pf-about" rows="4" maxlength="1000">${esc(u.about)}</textarea></label>
-    <div class="actions"><button type="button" data-c="pf-save">Save</button></div></details>` : '';
-  await shell('me', `<div style="max-width:680px;margin:0 auto"><div class="panel" style="padding:0;overflow:hidden">
-    <div style="height:110px;background:linear-gradient(120deg,#16324f,#1f5fa8)"></div>
-    <div style="padding:0 16px 16px"><div style="margin-top:-48px">${cAvatar(u.full_name || u.company, u.photo, 96)}</div>
-    <h1 style="margin:10px 0 2px">${esc(name)}</h1><div>${esc(u.headline)}</div>
-    <div class="muted small"><button type="button" class="cname" data-c="company" data-id="${u.company_id}">${esc(u.company)}</button>${u.location ? ' · ' + esc(u.location) : ''}</div></div></div>
-    ${u.about ? `<div class="panel"><h3 style="margin-top:0">About</h3><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(u.about)}</p></div>` : ''}${edit}</div>`);
+    <label>About<textarea id="pf-about" rows="4" style="min-height:110px" maxlength="1000">${esc(u.about)}</textarea></label>
+    <div class="actions"><button type="button" data-c="pf-save">Save</button><button type="button" class="ghost" data-c="close">Cancel</button></div>`);
 }
 
 // Centre-crops to a 200px JPEG in the browser, so only a small file is stored.
@@ -1093,6 +1100,7 @@ async function cProfileSave() {
   const file = $('#pf-photo').files[0];
   const photo = file ? await cSquarePhoto(file) : CS.photo;
   await api('/consultants/people/me', { method: 'PUT', body: { full_name: $('#pf-name').value, headline: $('#pf-headline').value, location: $('#pf-location').value, about: $('#pf-about').value, photo } });
+  closeModal();
   toast('Profile saved.');
   await profilePage();
 }
@@ -1314,6 +1322,7 @@ document.addEventListener('click', (ev) => {
   if (c === 'close') return closeModal();
   if (c === 'company') { CS.tab = 'company'; CS.company = id; if (location.hash.startsWith('#/consultants')) return busy(null, consultantsPage); location.hash = '#/consultants'; return; }
   if (c === 'person') { location.hash = '#/me/' + id; return; }
+  if (c === 'pf-edit') return cProfileEdit();
   if (c === 'pf-save') return busy(t, cProfileSave);
   if (c === 'co-save') return busy(t, cCompanySave);
   if (c === 'tab') { CS.company = null; CS.tab = t.dataset.t; return busy(null, consultantsPage); }
