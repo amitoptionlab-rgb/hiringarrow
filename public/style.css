@@ -578,3 +578,12 @@ button.cname:hover{text-decoration:underline}
 .feed aside{position:sticky;top:20px}
 @media (max-width:1000px){.prof.feed{grid-template-columns:minmax(0,1fr);max-width:640px}.feed aside{display:none}}
 .feed-make svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.feed-social{display:flex;gap:4px;flex-wrap:wrap;align-items:center;border-top:1px solid var(--line);padding-top:8px;margin-top:10px}
+:root:root .shell main .feed-act.on{color:var(--teal)}
+.feed-comments{margin-top:10px}
+.feed-comment{display:flex;gap:10px;align-items:flex-start;padding:8px 0;overflow-wrap:anywhere}
+.feed-comment>div:nth-child(2){flex:1;min-width:0}
+.feed-comment-text{white-space:pre-wrap}
+.feed-reply{display:flex;gap:8px;align-items:center;margin-top:8px}
+.shell main .feed-reply input{margin:0;border-radius:24px;padding:8px 14px}
+.feed-bar .tabs{flex-wrap:wrap}
