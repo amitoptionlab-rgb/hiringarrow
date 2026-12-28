@@ -79,9 +79,10 @@ function authView(mode = 'login') {
 }
 
 // ---------- shell ----------
-const NAV = [['overview', 'Overview'], ['campaigns', 'Campaigns'], ['automations', 'Automatic emails'], ['contacts', 'Contacts'], ['consultants', 'Consultants'], ['domains', 'Email domain'], ['plan', 'Plan'], ['settings', 'Settings']];
+const NAV = [['overview', 'Overview'], ['me', 'My profile'], ['campaigns', 'Campaigns'], ['automations', 'Automatic emails'], ['contacts', 'Contacts'], ['consultants', 'Consultants'], ['domains', 'Email domain'], ['plan', 'Plan'], ['settings', 'Settings']];
 const OWNER_PAGES = ['domains', 'plan', 'settings'];
 const ICONS = {
+  me: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0',
   overview: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
   campaigns: 'M3 11l18-8-8 18-2-8z',
   automations: 'M13 2L4 14h7l-1 8 9-12h-7z',
@@ -648,7 +649,7 @@ async function render() {
     }
     if (route === 'automations' && arg) return await journeyEditor(arg);
     if (route === 'consultants' && arg) return await consultantDetail(arg);
-    await ({ overview, campaigns, automations: journeysList, contacts, domains, plan, settings, consultants: consultantsPage }[route] || overview)();
+    await ({ overview, campaigns, automations: journeysList, contacts, domains, plan, settings, consultants: consultantsPage, me: () => profilePage(arg) }[route] || overview)();
   } catch (e) { if (!e.handled) { toast(e.message, true); if (/not found/i.test(e.message)) location.hash = '#/campaigns'; } }
 }
 window.addEventListener('hashchange', () => { const inEd = ed.dirty && $('#cform'), inJr = jr.dirty && $('#jform'); if ((inEd || inJr) && !confirm('You have unsaved changes. Leave this page anyway?')) { history.replaceState(null, '', inEd ? (ed.id ? '#/campaigns/' + ed.id : '#/campaigns/new') : (jr.id ? '#/automations/' + jr.id : '#/automations/new')); return; } render(); });
@@ -1015,7 +1016,7 @@ async function cRunFeed() {
   $('#hf-results').innerHTML = note + (r.rows.length ? r.rows.map(cPostCard).join('') : '<div class="panel"><p>No live hotlists match.</p></div>');
 }
 
-const cAvatar = (name) => `<div aria-hidden="true" style="width:44px;height:44px;flex:none;border-radius:50%;background:#1f5fa8;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700">${esc((Array.from(String(name || '').trim())[0] || '?').toUpperCase())}</div>`;
+const cAvatar = (name, photo, size = 44) => String(photo || '').startsWith('data:image/jpeg;base64,') ? `<img src="${esc(photo)}" alt="" style="width:${size}px;height:${size}px;flex:none;border-radius:50%;object-fit:cover">` : `<div aria-hidden="true" style="width:${size}px;height:${size}px;flex:none;border-radius:50%;background:#1f5fa8;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700">${esc((Array.from(String(name || '').trim())[0] || '?').toUpperCase())}</div>`;
 const cSince = (d) => { const m = Math.max(0, Math.floor((Date.now() - new Date(d)) / 6e4)); return m < 1 ? 'just now' : m < 60 ? m + 'm' : m < 1440 ? Math.floor(m / 60) + 'h' : Math.floor(m / 1440) + 'd'; };
 
 function cPostCard(h) {
@@ -1025,7 +1026,7 @@ function cPostCard(h) {
     <div>${cChips(x.skills)}</div></div>`;
   const more = h.people.slice(3);
   return `<article class="panel">
-    <div style="display:flex;gap:10px;align-items:center">${cAvatar(h.company)}<div><button type="button" class="cname" data-c="company" data-id="${h.company_id}">${esc(h.company)}</button>${h.mine ? ' <span class="badge">yours</span>' : ''}<div class="muted small">${cSince(h.created_at)} · ${h.people.length} consultant(s) · expires ${esc(cDate(h.expires_at))}</div></div></div>
+    <div style="display:flex;gap:10px;align-items:center">${cAvatar(h.author_name || h.company, h.author_photo)}<div>${h.author_name ? `<button type="button" class="cname" data-c="person" data-id="${h.author_id}">${esc(h.author_name)}</button>${h.author_headline ? `<div class="muted small">${esc(h.author_headline)}</div>` : ''}` : ''}<button type="button" class="cname" data-c="company" data-id="${h.company_id}">${esc(h.company)}</button>${h.mine ? ' <span class="badge">yours</span>' : ''}<div class="muted small">${cSince(h.created_at)} · ${h.people.length} consultant(s) · expires ${esc(cDate(h.expires_at))}</div></div></div>
     <p style="margin:12px 0;font-size:16px;overflow-wrap:anywhere">${esc(h.title)}</p>
     ${h.people.slice(0, 3).map(person).join('')}
     ${more.length ? `<details><summary>See ${more.length} more</summary>${more.map(person).join('')}</details>` : ''}
@@ -1054,6 +1055,46 @@ async function cCompanySave() {
   await api('/consultants/companies/me', { method: 'PUT', body: { about: $('#co-about').value, location: $('#co-location').value, website: $('#co-website').value, contact_email: $('#co-email').value } });
   toast('Profile saved.');
   await cDrawCompany();
+}
+
+// ---------- personal profile ----------
+async function profilePage(id) {
+  const u = await api('/consultants/people/' + (id || 'me'));
+  CS.photo = u.photo;
+  const name = u.full_name || (u.mine ? 'Add your name' : '');
+  const edit = u.mine ? `<details class="panel"${u.full_name ? '' : ' open'}><summary><b>${u.full_name ? 'Edit profile' : 'Create your profile'}</b></summary>
+    <p class="muted small">Other approved companies can see everything you enter here, including the photo.</p>
+    <label>Photo<input type="file" id="pf-photo" accept="image/*"></label>
+    <label>Full name<input id="pf-name" maxlength="80" value="${esc(u.full_name)}"></label>
+    <label>Headline<input id="pf-headline" maxlength="120" value="${esc(u.headline)}" placeholder="Bench Sales Recruiter | Java, .NET, AWS"></label>
+    <label>Location<input id="pf-location" maxlength="80" value="${esc(u.location)}"></label>
+    <label>About<textarea id="pf-about" rows="4" maxlength="1000">${esc(u.about)}</textarea></label>
+    <div class="actions"><button type="button" data-c="pf-save">Save</button></div></details>` : '';
+  await shell('me', `<div style="max-width:680px;margin:0 auto"><div class="panel" style="padding:0;overflow:hidden">
+    <div style="height:110px;background:linear-gradient(120deg,#16324f,#1f5fa8)"></div>
+    <div style="padding:0 16px 16px"><div style="margin-top:-48px">${cAvatar(u.full_name || u.company, u.photo, 96)}</div>
+    <h1 style="margin:10px 0 2px">${esc(name)}</h1><div>${esc(u.headline)}</div>
+    <div class="muted small"><button type="button" class="cname" data-c="company" data-id="${u.company_id}">${esc(u.company)}</button>${u.location ? ' · ' + esc(u.location) : ''}</div></div></div>
+    ${u.about ? `<div class="panel"><h3 style="margin-top:0">About</h3><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(u.about)}</p></div>` : ''}${edit}</div>`);
+}
+
+// Centre-crops to a 200px JPEG in the browser, so only a small file is stored.
+async function cSquarePhoto(file) {
+  const img = await createImageBitmap(file).catch(() => { throw new Error('Choose a JPG or PNG photo.'); });
+  const side = Math.min(img.width, img.height), cv = document.createElement('canvas');
+  cv.width = cv.height = 200;
+  const g = cv.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, 200, 200);
+  g.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 200, 200);
+  return cv.toDataURL('image/jpeg', 0.8);
+}
+
+async function cProfileSave() {
+  const file = $('#pf-photo').files[0];
+  const photo = file ? await cSquarePhoto(file) : CS.photo;
+  await api('/consultants/people/me', { method: 'PUT', body: { full_name: $('#pf-name').value, headline: $('#pf-headline').value, location: $('#pf-location').value, about: $('#pf-about').value, photo } });
+  toast('Profile saved.');
+  await profilePage();
 }
 
 function cPostOpen() {
@@ -1271,7 +1312,9 @@ document.addEventListener('click', (ev) => {
   const t = ev.target.closest('[data-c]'); if (!t) return;
   const { c, id } = t.dataset;
   if (c === 'close') return closeModal();
-  if (c === 'company') { CS.tab = 'company'; CS.company = id; return busy(null, consultantsPage); }
+  if (c === 'company') { CS.tab = 'company'; CS.company = id; if (location.hash.startsWith('#/consultants')) return busy(null, consultantsPage); location.hash = '#/consultants'; return; }
+  if (c === 'person') { location.hash = '#/me/' + id; return; }
+  if (c === 'pf-save') return busy(t, cProfileSave);
   if (c === 'co-save') return busy(t, cCompanySave);
   if (c === 'tab') { CS.company = null; CS.tab = t.dataset.t; return busy(null, consultantsPage); }
   if (c === 'new') return cOpenForm(null);
