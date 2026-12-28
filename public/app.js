@@ -1018,7 +1018,15 @@ async function cHotOpen() {
     <label>From email<input id="hl-femail" value="${esc(me.email || '')}" placeholder="you@your-verified-domain.com"></label>
     <label>Vendor list<select id="hl-list"><option value="">Choose later in the editor</option>${lists.map((l) => `<option value="${esc(l.id)}">${esc(l.name)} (${esc(l.subscribers)})</option>`).join('')}</select></label>
     <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="hl-rate" style="width:auto;margin:0"> Show hourly rate</label>
+    <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="hl-short" checked style="width:auto;margin:0"> Shorten names (Ravi K.)</label>
     <div class="actions" style="margin-top:12px"><button type="button" class="ghost" data-c="close">Cancel</button><button type="button" data-c="hot-make">Create draft</button></div>`);
+}
+
+// "Ravi Kumar Sharma" -> "Ravi S."; a single-word name stays as it is.
+function cShortName(full) {
+  const parts = String(full || '').trim().split(/\s+/);
+  if (parts.length < 2) return parts[0];
+  return parts[0] + ' ' + Array.from(parts[parts.length - 1])[0].toUpperCase() + '.';
 }
 
 async function cHotMake() {
@@ -1030,11 +1038,12 @@ async function cHotMake() {
   const from_email = $('#hl-femail').value.trim();
   const list_id = $('#hl-list').value || null;
   const showRate = $('#hl-rate').checked;
+  const shortNames = $('#hl-short').checked;
   if (!subject) throw new Error('Add a subject line.');
   if (!from_name) throw new Error('Add a From name.');
   if (!from_email) throw new Error('Add a From email on your verified domain.');
   const list = rows.map((x) => ({
-    name: x.full_name, title: x.title || '', skills: (x.skills || []).slice(0, 8).join(', '),
+    name: shortNames ? cShortName(x.full_name) : x.full_name, title: x.title || '', skills: (x.skills || []).slice(0, 8).join(', '),
     exp: x.experience_yrs != null ? x.experience_yrs + ' yrs' : '',
     auth: x.work_auth || '', loc: cWhere(x) || '',
     avail: x.available_from ? 'Available ' + cDate(x.available_from) : '',
