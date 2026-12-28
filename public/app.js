@@ -1062,15 +1062,40 @@ async function cCompanySave() {
 const FEED_SKILLS = ['Java', '.NET', 'Python', 'React', 'Angular', 'Node.js', 'AWS', 'Azure', 'GCP', 'Kubernetes', 'OpenShift', 'Docker', 'Kafka', 'Apigee', 'MongoDB', 'Oracle', 'SQL Server', 'Salesforce', 'SAP', 'DevOps', 'Snowflake', 'ServiceNow'];
 const cFindSkills = (text) => FEED_SKILLS.filter((k) => new RegExp(`(^|[^a-z0-9])${k.replace(/[.+]/g, '\\$&')}($|[^a-z0-9])`, 'i').test(text)).slice(0, 8);
 
+// Reads the obvious facts out of a pasted JD, so the poster types less and readers can scan.
+function cJdFacts(text) {
+  const line = (label) => (text.match(new RegExp(`^[ \\t*]*(?:${label})[ \\t]*[:\\-–][ \\t]*(.+)$`, 'im'))?.[1] || '').trim();
+  const years = text.match(/(\d{1,2})\s*\+?\s*(?:years|yrs)/i)?.[1];
+  const visa = [...new Set((text.match(/\b(USC|US Citizens?|GC|Green Card|H1B|H-1B|OPT|CPT|EAD|TN)\b/g) || []))].slice(0, 4).join(', ');
+  const terms = [...new Set((text.match(/\b(C2C|W2|1099|Contract|Full[- ]time|Remote|Hybrid|Onsite)\b/gi) || []).map((x) => x.toLowerCase()))]
+    .map((x) => ({ c2c: 'C2C', w2: 'W2' }[x] || x[0].toUpperCase() + x.slice(1)));
+  return {
+    title: line('role name|role|job title|title|position').slice(0, 120),
+    location: line('location|work location|job location').slice(0, 80),
+    chips: [years && `${years}+ years`, visa, ...terms].filter(Boolean).slice(0, 5),
+  };
+}
+
+// A consultant fits when they share at least half of the job's skills, up to two.
+function cBenchFit(skills) {
+  const want = skills.map((k) => k.toLowerCase()), need = Math.min(2, Math.ceil(want.length / 2));
+  return want.length ? (CS.bench || []).filter((c) => c.status !== 'placed' && (c.skills || []).filter((k) => want.includes(k.toLowerCase())).length >= need) : [];
+}
+
 function cFeedCard(f) {
-  const job = f.kind === 'job', long = f.body.length > 280 || f.body.split('\n').length > 5;
-  const skills = job ? cFindSkills(`${f.title}\n${f.body}`) : [];
+  const job = f.kind === 'job';
+  // The card already shows title and location, so those lines are left out of the text.
+  const body = job ? f.body.replace(/^[ \t]*(role name|job title|location)[ \t]*[:\-–].*$/gim, '').replace(/\n\s*\n+/g, '\n').trim() : f.body;
+  const long = body.length > 280 || body.split('\n').length > 4;
+  const skills = job ? cFindSkills(`${f.title}\n${f.body}`) : [], facts = job ? cJdFacts(f.body) : null, fit = job ? cBenchFit(skills) : [];
   return `<article class="panel feed-card">
     <div class="prof-row">${cAvatar(f.author_name || f.company, f.author_photo)}<div>${f.author_name ? `<button type="button" class="cname" data-c="person" data-id="${f.author_id}">${esc(f.author_name)}</button> · ` : ''}<button type="button" class="cname" data-c="company" data-id="${f.company_id}">${esc(f.company)}</button>
     <div class="muted small">${f.author_headline ? esc(f.author_headline) + ' · ' : ''}${cSince(f.created_at)}</div></div>${job ? '<span class="badge feed-kind">Job</span>' : ''}</div>
     ${job ? `<h3 class="feed-title">${esc(f.title)}</h3>${f.location ? `<div class="muted small">${esc(f.location)}</div>` : ''}` : ''}
+    ${facts?.chips.length ? `<div class="feed-facts">${facts.chips.map((x) => `<span>${esc(x)}</span>`).join('')}</div>` : ''}
     ${skills.length ? `<div class="feed-skills">${cChips(skills)}</div>` : ''}
-    <p class="prof-about feed-body${long ? ' clamp' : ''}">${esc(f.body)}</p>
+    ${fit.length ? `<div class="feed-fit">${fit.length} on your bench may fit: ${fit.slice(0, 3).map((c) => `<button type="button" class="cname" data-c="view" data-id="${c.id}">${esc(c.full_name)}</button>`).join(', ')}</div>` : ''}
+    <p class="prof-about feed-body${long ? ' clamp' : ''}">${esc(body)}</p>
     ${long ? '<button type="button" class="cname" data-c="feed-more" aria-expanded="false">See more</button>' : ''}
     <div class="feed-foot">${job ? `<button type="button" class="small" data-c="feed-match" data-id="${f.id}">Match my consultants</button>` : ''}
     <button type="button" class="ghost small" data-c="feed-copy" data-id="${f.id}">Copy</button>
@@ -1088,7 +1113,8 @@ function cFeedList() {
 }
 
 async function feedPage() {
-  const [posts, hot, me] = await Promise.all([api('/consultants/feed'), api('/consultants/hotlists'), api('/consultants/people/me')]);
+  const [posts, hot, me, bench] = await Promise.all([api('/consultants/feed'), api('/consultants/hotlists'), api('/consultants/people/me'), api('/consultants/mine').catch(() => null)]);
+  CS.bench = bench?.rows || [];
   CS.feedItems = [...posts.rows, ...hot.rows.map((h) => ({ ...h, kind: 'hotlist' }))].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   const show = CS.feed || 'all', count = (k) => CS.feedItems.filter((x) => x.kind === k).length;
   const tab = (k, l) => `<button type="button" class="${show === k ? 'on' : ''}" data-c="feed-tab" data-t="${k}">${l}</button>`;
@@ -1109,9 +1135,17 @@ function cFeedNew(kind) {
   const job = kind === 'job';
   modal(`<h2>${job ? 'Post a job' : 'Write an update'}</h2>
     <p class="muted small">Approved companies can see this for 30 days. Phone numbers and email addresses are hidden.</p>
-    ${job ? '<label>Job title<input id="fp-title" maxlength="120" placeholder="Java Developer, C2C" autofocus></label><label>Location<input id="fp-location" maxlength="80" placeholder="Dallas, TX or Remote"></label>' : ''}
-    <label>${job ? 'Description' : 'Your update'}<textarea id="fp-body" rows="6" maxlength="2000" style="min-height:120px;font:inherit"></textarea></label>
+    <label>${job ? 'Paste the job description' : 'Your update'}<textarea id="fp-body" rows="6" maxlength="2000" style="min-height:120px;font:inherit" autofocus></textarea></label>
+    ${job ? '<div class="pf-two"><label>Job title<input id="fp-title" maxlength="120" placeholder="Java Developer"></label><label>Location<input id="fp-location" maxlength="80" placeholder="Dallas, TX or Remote"></label></div>' : ''}
     <div class="actions pf-end"><button type="button" class="ghost" data-c="close">Cancel</button><button type="button" data-c="feed-save" data-t="${kind}">Post</button></div>`);
+  if (!job) return;
+  // Fill title and location from the JD, but never overwrite what was typed by hand.
+  const typed = new Set();
+  for (const id of ['title', 'location']) $(`#fp-${id}`).addEventListener('input', () => typed.add(id));
+  $('#fp-body').addEventListener('input', (e) => {
+    const found = cJdFacts(e.target.value);
+    for (const id of ['title', 'location']) if (!typed.has(id)) $(`#fp-${id}`).value = found[id];
+  });
 }
 
 async function cFeedSave(kind) {
