@@ -670,7 +670,7 @@ async function consultantsPage() {
   const tabBtn = (k, l) => `<button type="button" class="${CS.tab === k ? '' : 'ghost'}" data-c="tab" data-t="${k}">${l}</button>`;
   await shell('consultants', `<div class="head"><div><h1>Consultants</h1><p class="muted">Add your bench, upload resumes and search profiles. Contact details are never shown to other companies.</p></div><div class="actions"><button type="button" class="ghost" data-c="bulk">Upload resumes</button><button type="button" data-c="new">Add consultant</button></div></div>
   <div class="actions" style="margin-bottom:12px">${tabBtn('search', 'Search')}${tabBtn('match', 'JD match')}${tabBtn('feed', 'Hotlists')}${tabBtn('short', 'Shortlist')}${tabBtn('mine', `My profiles (${m.total})`)}${tabBtn('company', 'Company profile')}</div><div id="cs-body"></div>`);
-  if (CS.tab === 'company') await cDrawCompany(); else if (CS.tab === 'feed') await cDrawFeed(); else if (CS.tab === 'short') await cDrawShortlist(); else if (CS.tab === 'mine') cDrawMine(); else if (CS.tab === 'match') cDrawMatch(); else await cDrawSearch();
+  if (CS.tab === 'company') await cDrawCompany(); else if (CS.tab === 'feed') await cDrawFeed(); else if (CS.tab === 'short') await cDrawShortlist(); else if (CS.tab === 'mine') cDrawMine(); else if (CS.tab === 'match') { cDrawMatch(); if (CS.jdFromFeed) { $('#cm-jd').value = CS.jdFromFeed; CS.jdFromFeed = ''; } } else await cDrawSearch();
 }
 
 function cBulkOpen() {
@@ -1059,28 +1059,50 @@ async function cCompanySave() {
 }
 
 // ---------- feed ----------
+const FEED_SKILLS = ['Java', '.NET', 'Python', 'React', 'Angular', 'Node.js', 'AWS', 'Azure', 'GCP', 'Kubernetes', 'OpenShift', 'Docker', 'Kafka', 'Apigee', 'MongoDB', 'Oracle', 'SQL Server', 'Salesforce', 'SAP', 'DevOps', 'Snowflake', 'ServiceNow'];
+const cFindSkills = (text) => FEED_SKILLS.filter((k) => new RegExp(`(^|[^a-z0-9])${k.replace(/[.+]/g, '\\$&')}($|[^a-z0-9])`, 'i').test(text)).slice(0, 8);
+
 function cFeedCard(f) {
-  return `<article class="panel">
+  const job = f.kind === 'job', long = f.body.length > 280 || f.body.split('\n').length > 5;
+  const skills = job ? cFindSkills(`${f.title}\n${f.body}`) : [];
+  return `<article class="panel feed-card">
     <div class="prof-row">${cAvatar(f.author_name || f.company, f.author_photo)}<div>${f.author_name ? `<button type="button" class="cname" data-c="person" data-id="${f.author_id}">${esc(f.author_name)}</button> · ` : ''}<button type="button" class="cname" data-c="company" data-id="${f.company_id}">${esc(f.company)}</button>
-    <div class="muted small">${f.author_headline ? esc(f.author_headline) + ' · ' : ''}${cSince(f.created_at)}</div></div></div>
-    ${f.kind === 'job' ? `<h3 class="feed-title"><span class="badge">Job</span> ${esc(f.title)}</h3>` : ''}
-    <p class="prof-about feed-body">${esc(f.body)}</p>
-    ${f.location ? `<p class="muted small">${esc(f.location)}</p>` : ''}
-    <div class="actions">${f.mine ? `<button type="button" class="ghost small" data-c="feed-del" data-id="${f.id}">Delete</button>` : f.contact_email ? `<a href="mailto:${esc(f.contact_email)}?subject=${encodeURIComponent(f.title || 'Your post on HiringArrow')}">Email ${esc(f.company)}</a>` : ''}</div></article>`;
+    <div class="muted small">${f.author_headline ? esc(f.author_headline) + ' · ' : ''}${cSince(f.created_at)}</div></div>${job ? '<span class="badge feed-kind">Job</span>' : ''}</div>
+    ${job ? `<h3 class="feed-title">${esc(f.title)}</h3>${f.location ? `<div class="muted small">${esc(f.location)}</div>` : ''}` : ''}
+    ${skills.length ? `<div class="feed-skills">${cChips(skills)}</div>` : ''}
+    <p class="prof-about feed-body${long ? ' clamp' : ''}">${esc(f.body)}</p>
+    ${long ? '<button type="button" class="cname" data-c="feed-more" aria-expanded="false">See more</button>' : ''}
+    <div class="feed-foot">${job ? `<button type="button" class="small" data-c="feed-match" data-id="${f.id}">Match my consultants</button>` : ''}
+    <button type="button" class="ghost small" data-c="feed-copy" data-id="${f.id}">Copy</button>
+    ${f.mine ? `<button type="button" class="ghost small" data-c="feed-del" data-id="${f.id}">Delete</button>` : f.contact_email ? `<a href="mailto:${esc(f.contact_email)}?subject=${encodeURIComponent(f.title || 'Your post on HiringArrow')}">Email ${esc(f.company)}</a>` : ''}</div></article>`;
+}
+
+const cPostText = (f) => [f.title, f.location, f.body].filter(Boolean).join('\n');
+
+function cFeedList() {
+  const show = CS.feed || 'all', word = (CS.feedQ || '').trim().toLowerCase();
+  const items = CS.feedItems.filter((x) => (show === 'all' || x.kind === show)
+    && (!word || [x.title, x.body, x.location, x.company, x.author_name, ...(x.people || []).flatMap((p) => [p.title, ...(p.skills || [])])].join(' ').toLowerCase().includes(word)));
+  $('#feed-list').innerHTML = items.map((x) => (x.kind === 'hotlist' ? cPostCard(x) : cFeedCard(x))).join('')
+    || `<div class="panel"><p class="muted">${word ? 'No posts match your search.' : 'No posts yet. Be the first to post.'}</p></div>`;
 }
 
 async function feedPage() {
-  const [posts, hot] = await Promise.all([api('/consultants/feed'), api('/consultants/hotlists')]);
-  const show = CS.feed || 'all';
-  const items = [...posts.rows, ...hot.rows.map((h) => ({ ...h, kind: 'hotlist' }))]
-    .filter((x) => show === 'all' || x.kind === show)
-    .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
-  const tab = (k, l) => `<button type="button" class="${show === k ? '' : 'ghost'} small" data-c="feed-tab" data-t="${k}">${l}</button>`;
+  const [posts, hot, me] = await Promise.all([api('/consultants/feed'), api('/consultants/hotlists'), api('/consultants/people/me')]);
+  CS.feedItems = [...posts.rows, ...hot.rows.map((h) => ({ ...h, kind: 'hotlist' }))].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  const show = CS.feed || 'all', count = (k) => CS.feedItems.filter((x) => x.kind === k).length;
+  const tab = (k, l) => `<button type="button" class="${show === k ? 'on' : ''}" data-c="feed-tab" data-t="${k}">${l}</button>`;
   await shell('feed', `<div class="prof feed"><div>
-    <div class="panel"><div class="actions"><button type="button" data-c="feed-new" data-t="job">Post a job</button><button type="button" class="ghost" data-c="tab" data-t="mine" data-go="1">Post a hotlist</button><button type="button" class="ghost" data-c="feed-new" data-t="update">Write an update</button></div></div>
+    <div class="panel"><div class="prof-row">${cAvatar(me.full_name || me.company, me.photo)}<button type="button" class="feed-start" data-c="feed-new" data-t="update">Share an update…</button></div>
+    <div class="feed-make"><button type="button" class="ghost" data-c="feed-new" data-t="job">Post a job</button><button type="button" class="ghost" data-c="tab" data-t="mine" data-go="1">Post a hotlist</button></div></div>
     ${posts.searched_others ? '' : '<div class="banner">Your account is waiting for approval. Posts from other companies will appear once it is approved.</div>'}
-    <div class="actions feed-tabs">${tab('all', 'All')}${tab('job', 'Jobs')}${tab('hotlist', 'Hotlists')}${tab('update', 'Updates')}</div>
-    ${items.map((x) => (x.kind === 'hotlist' ? cPostCard(x) : cFeedCard(x))).join('') || '<div class="panel"><p class="muted">No posts yet. Be the first to post.</p></div>'}</div></div>`);
+    <input type="search" id="feed-q" aria-label="Search posts" placeholder="Search by skill, title, city or company" value="${esc(CS.feedQ || '')}">
+    <div class="tabs">${tab('all', 'All')}${tab('job', 'Jobs')}${tab('hotlist', 'Hotlists')}${tab('update', 'Updates')}</div>
+    <div id="feed-list"></div></div>
+    <aside><div class="panel feed-me">${cAvatar(me.full_name || me.company, me.photo, 64)}<button type="button" class="cname" data-c="person" data-id="${me.id}">${esc(me.full_name || me.company)}</button><div class="muted small">${esc(me.headline || me.company)}</div></div>
+    <div class="panel"><h3>Live now</h3><div class="prof-item">${count('job')} job post(s)</div><div class="prof-item">${count('hotlist')} hotlist(s)</div><div class="prof-item">${count('update')} update(s)</div></div></aside></div>`);
+  cFeedList();
+  $('#feed-q').addEventListener('input', (e) => { CS.feedQ = e.target.value; cFeedList(); });
 }
 
 function cFeedNew(kind) {
@@ -1382,6 +1404,9 @@ document.addEventListener('click', (ev) => {
   if (c === 'feed-new') return cFeedNew(t.dataset.t);
   if (c === 'feed-save') return busy(t, () => cFeedSave(t.dataset.t));
   if (c === 'feed-tab') { CS.feed = t.dataset.t; return busy(null, feedPage); }
+  if (c === 'feed-more') { const open = !t.previousElementSibling.classList.toggle('clamp'); t.textContent = open ? 'See less' : 'See more'; t.setAttribute('aria-expanded', open); return; }
+  if (c === 'feed-copy') return navigator.clipboard.writeText(cPostText(CS.feedItems.find((x) => x.id === id))).then(() => toast('Copied.'), () => toast('Could not copy.', true));
+  if (c === 'feed-match') { CS.jdFromFeed = cPostText(CS.feedItems.find((x) => x.id === id)); CS.tab = 'match'; CS.company = null; location.hash = '#/consultants'; return; }
   if (c === 'feed-del') { if (!confirm('Delete this post?')) return; return busy(t, async () => { await api('/consultants/feed/' + id, { method: 'DELETE' }); toast('Deleted.'); await feedPage(); }); }
   if (c === 'pf-save') return busy(t, cProfileSave);
   if (c === 'co-save') return busy(t, cCompanySave);
