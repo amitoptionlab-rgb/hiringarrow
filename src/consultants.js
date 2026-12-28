@@ -377,6 +377,57 @@ consultants.post('/', async (req, res) => {
   res.status(201).json({ id: r.id });
 });
 
+// ---------- hotlist feed (must stay above '/:id') ----------
+const MAX_LIVE_POSTS = 5;
+const postLimiter = limiter(20, 60 * 60 * 1000, 'Too many posts. Try again later.');
+
+consultants.post('/hotlists', postLimiter, async (req, res) => {
+  const b = req.body || {};
+  if (!bool(b.consent)) bad('Confirm that you have permission from these consultants.');
+  if (!await canSeeOthers(req)) throw new HttpError(403, 'You can post once your account is approved.');
+  const title = redact(txt(b.title, 150)) || bad('Add a headline.');
+  const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(uuid))];
+  if (!ids.length || ids.length > 50) bad('Choose 1 to 50 consultants.');
+  const { rows } = await q('SELECT full_name, visibility, status FROM consultants WHERE tenant_id = $1 AND id = ANY($2::uuid[])', [tid(req), ids]);
+  if (rows.length !== ids.length) bad('You can only post your own consultants.');
+  const blocked = rows.filter((r) => r.visibility !== 'public' || r.status !== 'available');
+  if (blocked.length) bad(`Set these to public and available first: ${blocked.slice(0, 5).map((r) => r.full_name).join(', ')}${blocked.length > 5 ? '…' : ''}`);
+  const { rows: [{ n }] } = await q('SELECT count(*)::int AS n FROM hotlist_posts WHERE tenant_id = $1 AND expires_at > now()', [tid(req)]);
+  if (n >= MAX_LIVE_POSTS) bad(`You already have ${MAX_LIVE_POSTS} live posts. Delete one first.`);
+  const { rows: [r] } = await q('INSERT INTO hotlist_posts (tenant_id, created_by, title, consultant_ids) VALUES ($1, $2, $3, $4::uuid[]) RETURNING id', [tid(req), req.user.uid, title, ids]);
+  res.status(201).json({ id: r.id });
+});
+
+// Profiles are read live: one that is made private, placed or deleted leaves every post at once.
+consultants.get('/hotlists', searchLimiter, async (req, res) => {
+  const others = await canSeeOthers(req);
+  const p = [tid(req)];
+  const add = (v) => { p.push(v); return `$${p.length}`; };
+  let match = '';
+  const sk = csv(req.query.skills, 10, 40);
+  if (sk.length) match += ` AND c.skills @> ${add(sk)}::text[]`;
+  const wa = authOf(req.query.work_auth || '');
+  if (wa) match += ` AND c.work_auth = ${add(wa)}`;
+  const st = txt(req.query.state, 60);
+  if (st) match += ` AND lower(c.state) = ${add(st.toLowerCase())}`;
+  const { rows } = await q(`SELECT h.id, h.title, h.created_at, h.expires_at, t.name AS company, (h.tenant_id = $1) AS mine,
+      json_agg(json_build_object('id', c.id, 'full_name', c.full_name, 'title', c.title, 'skills', c.skills, 'experience_yrs', c.experience_yrs,
+        'work_auth', c.work_auth, 'city', c.city, 'state', c.state, 'remote_ok', c.remote_ok) ORDER BY c.full_name) AS people
+    FROM hotlist_posts h
+    JOIN tenants t ON t.id = h.tenant_id
+    JOIN consultants c ON c.id = ANY(h.consultant_ids) AND c.tenant_id = h.tenant_id AND c.visibility = 'public' AND c.status = 'available'
+    WHERE h.expires_at > now() AND (h.tenant_id = $1${others ? " OR t.status = 'active'" : ''})${match}
+    GROUP BY h.id, t.name ORDER BY h.created_at DESC LIMIT 50`, p);
+  res.json({ rows: rows.map((h) => (h.mine ? h : { ...h, people: h.people.map((x) => ({ ...x, full_name: maskName(x.full_name) })) })), searched_others: others });
+});
+
+consultants.delete('/hotlists/:id', async (req, res) => {
+  if (!/^\d{1,18}$/.test(req.params.id)) bad('Invalid id.');
+  const { rowCount } = await q('DELETE FROM hotlist_posts WHERE id = $1 AND tenant_id = $2', [req.params.id, tid(req)]);
+  if (!rowCount) throw new HttpError(404, 'Post not found.');
+  res.json({ ok: true });
+});
+
 consultants.get('/:id', viewLimiter, async (req, res) => {
   const { rows: [c] } = await q('SELECT c.*, (c.tenant_id = $2) AS mine FROM consultants c WHERE c.id = $1', [uuid(req.params.id), tid(req)]);
   if (!c) throw new HttpError(404, 'Profile not found.');

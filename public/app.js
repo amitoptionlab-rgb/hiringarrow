@@ -667,8 +667,8 @@ async function consultantsPage() {
   CS.mine = m.rows;
   const tabBtn = (k, l) => `<button type="button" class="${CS.tab === k ? '' : 'ghost'}" data-c="tab" data-t="${k}">${l}</button>`;
   await shell('consultants', `<div class="head"><div><h1>Consultants</h1><p class="muted">Add your bench, upload resumes and search profiles. Contact details are never shown to other companies.</p></div><div class="actions"><button type="button" class="ghost" data-c="bulk">Upload resumes</button><button type="button" data-c="new">Add consultant</button></div></div>
-  <div class="actions" style="margin-bottom:12px">${tabBtn('search', 'Search')}${tabBtn('match', 'JD match')}${tabBtn('short', 'Shortlist')}${tabBtn('mine', `My profiles (${m.total})`)}</div><div id="cs-body"></div>`);
-  if (CS.tab === 'short') await cDrawShortlist(); else if (CS.tab === 'mine') cDrawMine(); else if (CS.tab === 'match') cDrawMatch(); else await cDrawSearch();
+  <div class="actions" style="margin-bottom:12px">${tabBtn('search', 'Search')}${tabBtn('match', 'JD match')}${tabBtn('feed', 'Hotlists')}${tabBtn('short', 'Shortlist')}${tabBtn('mine', `My profiles (${m.total})`)}</div><div id="cs-body"></div>`);
+  if (CS.tab === 'feed') await cDrawFeed(); else if (CS.tab === 'short') await cDrawShortlist(); else if (CS.tab === 'mine') cDrawMine(); else if (CS.tab === 'match') cDrawMatch(); else await cDrawSearch();
 }
 
 function cBulkOpen() {
@@ -991,10 +991,51 @@ async function cRunSearch(page) {
 }
 
 function cDrawMine() {
-  $('#cs-body').innerHTML = CS.mine.length ? `<div class="panel"><div class="actions" style="padding:12px 12px 0"><button type="button" id="hl-btn" data-c="hotlist" disabled>Send hotlist</button> <span class="muted small" id="hl-n">Select consultants to include</span></div><div class="tablewrap"><table><thead><tr><th></th><th>Consultant</th><th>Skills</th><th>Status</th><th>Visibility</th><th>Resume</th><th></th></tr></thead><tbody>
+  $('#cs-body').innerHTML = CS.mine.length ? `<div class="panel"><div class="actions" style="padding:12px 12px 0"><button type="button" id="hl-btn" data-c="hotlist" disabled>Send hotlist</button> <button type="button" id="hp-btn" class="ghost" data-c="post" disabled>Post to feed</button> <span class="muted small" id="hl-n">Select consultants to include</span></div><div class="tablewrap"><table><thead><tr><th></th><th>Consultant</th><th>Skills</th><th>Status</th><th>Visibility</th><th>Resume</th><th></th></tr></thead><tbody>
     ${CS.mine.map((x) => `<tr><td><input type="checkbox" class="hsel" data-c="hsel" data-id="${x.id}" aria-label="Select for hotlist"></td><td><b>${esc(x.full_name)}</b><br><span class="muted small">${esc(x.title)}</span></td><td>${cChips(x.skills)}</td><td>${esc(x.status)}</td><td>${esc(x.visibility)}</td><td>${x.has_file ? 'Yes' : (x.has_resume ? 'Text only' : '–')}</td>
     <td><div class="actions"><button type="button" class="ghost small" data-c="edit" data-id="${x.id}">Edit</button><button type="button" class="ghost small" data-c="del" data-id="${x.id}">Delete</button></div></td></tr>`).join('')}</tbody></table></div></div>`
     : '<div class="panel"><h3 style="margin-top:0">Start by adding your resumes</h3><p class="muted">Upload PDF or DOCX files and a private profile is made for each one. Then paste a job description in JD match.</p><div class="actions"><button type="button" data-c="bulk">Upload resumes</button><button type="button" class="ghost" data-c="new">Add one by hand</button></div></div>';
+}
+
+// ---------- hotlist feed ----------
+async function cDrawFeed() {
+  $('#cs-body').innerHTML = `<div class="panel"><div style="${cGrid}">
+    <label>Skills (all of)<input id="hf-skills" placeholder="java, aws"></label>
+    <label>Work auth<select id="hf-auth"><option value="">Any</option>${C_AUTH.map((a) => `<option>${a}</option>`).join('')}</select></label>
+    <label>State<input id="hf-state" placeholder="TX"></label></div>
+    <div class="actions"><button type="button" data-c="feed">Filter</button> <span class="muted small">To post, select consultants under My profiles.</span></div></div><div id="hf-results"></div>`;
+  await cRunFeed();
+}
+
+async function cRunFeed() {
+  const p = new URLSearchParams({ skills: $('#hf-skills').value, work_auth: $('#hf-auth').value, state: $('#hf-state').value });
+  const r = await api('/consultants/hotlists?' + p);
+  const note = r.searched_others ? '' : '<p class="muted small">Only your own posts are shown. Posts from other companies appear once your account is approved.</p>';
+  $('#hf-results').innerHTML = note + (r.rows.length ? r.rows.map((h) => `<div class="panel"><h3 style="margin-top:0">${esc(h.title)}</h3>
+    <p class="muted small">${esc(h.company)} · posted ${esc(cDate(h.created_at))} · expires ${esc(cDate(h.expires_at))}${h.mine ? ' · <span class="badge">yours</span>' : ''}</p>
+    <div class="tablewrap"><table><thead><tr><th>Consultant</th><th>Skills</th><th>Experience</th><th>Location</th></tr></thead><tbody>${h.people.map((x) => `<tr>
+      <td><button type="button" class="cname" data-c="view" data-id="${x.id}">${esc(x.full_name)}</button><br><span class="muted small">${esc(x.title)}</span></td><td>${cChips(x.skills)}</td>
+      <td>${x.experience_yrs != null ? esc(x.experience_yrs) + ' yrs' : ''}<br>${esc(x.work_auth || '')}</td><td>${esc(cWhere(x))}</td></tr>`).join('')}</tbody></table></div>
+    ${h.mine ? `<div class="actions"><button type="button" class="ghost small" data-c="post-del" data-id="${h.id}">Delete post</button></div>` : ''}</div>`).join('')
+    : '<div class="panel"><p>No live hotlists match.</p></div>');
+}
+
+function cPostOpen() {
+  const ids = cHotIds();
+  if (!ids.length) return;
+  CS.postIds = ids;
+  modal(`<h2>Post hotlist</h2>
+    <p class="muted small">${ids.length} consultant(s). Other approved companies see this for 7 days. Names are shortened and contact details stay hidden.</p>
+    <label>Headline<input id="hp-title" maxlength="150" placeholder="5 Java developers, C2C, available now"></label>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="hp-ok" style="width:auto;flex:none;margin:0"> These consultants agreed to be listed</label>
+    <div class="actions" style="margin-top:12px"><button type="button" class="ghost" data-c="close">Cancel</button><button type="button" data-c="post-make">Post</button></div>`);
+}
+
+async function cPostMake() {
+  if (!$('#hp-ok').checked) throw new Error('Tick the permission box first.');
+  await api('/consultants/hotlists', { method: 'POST', body: { title: $('#hp-title').value, ids: CS.postIds, consent: true } });
+  closeModal(); toast('Hotlist posted.');
+  CS.tab = 'feed'; await consultantsPage();
 }
 
 function cHotIds() { return [...document.querySelectorAll('.hsel:checked')].map((b) => b.dataset.id); }
@@ -1002,6 +1043,7 @@ function cHotIds() { return [...document.querySelectorAll('.hsel:checked')].map(
 function cHotCount() {
   const n = cHotIds().length, btn = $('#hl-btn'), lab = $('#hl-n');
   if (btn) btn.disabled = n === 0;
+  if ($('#hp-btn')) $('#hp-btn').disabled = n === 0;
   if (lab) lab.textContent = n ? n + ' selected' : 'Select consultants to include';
 }
 
@@ -1201,6 +1243,10 @@ document.addEventListener('click', (ev) => {
   if (c === 'hsel') return cHotCount();
   if (c === 'hotlist') return busy(t, cHotOpen);
   if (c === 'hot-make') return busy(t, cHotMake);
+  if (c === 'post') return cPostOpen();
+  if (c === 'post-make') return busy(t, cPostMake);
+  if (c === 'feed') return busy(t, cRunFeed);
+  if (c === 'post-del') { if (!confirm('Delete this post?')) return; return busy(t, async () => { await api('/consultants/hotlists/' + id, { method: 'DELETE' }); await cRunFeed(); }); }
   if (c === 'view') { window.open('#/consultants/' + id, '_blank'); return; }
   if (c === 'search') return busy(t, () => cRunSearch(1));
   if (c === 'match') return busy(t, cRunMatch);
