@@ -422,7 +422,7 @@ consultants.get('/hotlists', searchLimiter, async (req, res) => {
     JOIN tenants t ON t.id = h.tenant_id
     LEFT JOIN user_profiles up ON up.user_id = h.created_by
     JOIN consultants c ON c.id = ANY(h.consultant_ids) AND c.tenant_id = h.tenant_id AND c.visibility = 'public' AND c.status = 'available'
-    WHERE h.expires_at > now() AND (h.tenant_id = $1${others ? ` OR (t.status = 'active' AND ${notReported('hotlist_id', '$1').replaceAll('f.id', 'h.id')})` : ''})${match}
+    WHERE h.expires_at > now() AND h.hidden_at IS NULL AND (h.tenant_id = $1${others ? ` OR (t.status = 'active' AND ${notReported('hotlist_id', '$1').replaceAll('f.id', 'h.id')})` : ''})${match}
     GROUP BY h.id, t.name, up.user_id ORDER BY h.created_at DESC LIMIT 50`, p);
   res.json({ rows: rows.map((h) => (h.mine ? h : { ...h, people: h.people.map((x) => ({ ...x, full_name: maskName(x.full_name) })) })), searched_others: others });
 });
@@ -450,7 +450,7 @@ consultants.get('/feed', searchLimiter, async (req, res) => {
     FROM feed_posts f JOIN tenants t ON t.id = f.tenant_id
     LEFT JOIN user_profiles up ON up.user_id = f.created_by
     LEFT JOIN company_profiles cp ON cp.tenant_id = f.tenant_id
-    WHERE f.expires_at > now() AND (f.tenant_id = $1${others ? ` OR (t.status = 'active' AND ${notReported('feed_id', '$1')})` : ''})
+    WHERE f.expires_at > now() AND f.hidden_at IS NULL AND (f.tenant_id = $1${others ? ` OR (t.status = 'active' AND ${notReported('feed_id', '$1')})` : ''})
     ORDER BY f.created_at DESC LIMIT 50`, [tid(req)]);
   res.json({ rows, searched_others: others });
 });
@@ -472,7 +472,7 @@ async function findPost(req) {
   const id = table === 'feed_posts' ? uuid(req.params.id) : (/^\d{1,18}$/.test(req.params.id) ? req.params.id : bad('Invalid id.'));
   const others = await canSeeOthers(req);
   const { rows: [p] } = await q(`SELECT f.tenant_id FROM ${table} f JOIN tenants t ON t.id = f.tenant_id
-    WHERE f.id = $1 AND f.expires_at > now() AND (f.tenant_id = $2${others ? ` OR (t.status = 'active' AND ${notReported(col, '$2')})` : ''})`, [id, tid(req)]);
+    WHERE f.id = $1 AND f.expires_at > now() AND f.hidden_at IS NULL AND (f.tenant_id = $2${others ? ` OR (t.status = 'active' AND ${notReported(col, '$2')})` : ''})`, [id, tid(req)]);
   if (!p) throw new HttpError(404, 'Post not found.');
   return { id, col, mine: p.tenant_id === tid(req), others };
 }
@@ -483,11 +483,11 @@ consultants.get('/social', socialLimiter, async (req, res) => {
   for (const [type, [table, col]] of Object.entries(POST_TABLES)) {
     const { rows } = await q(`SELECT f.id::text AS id,
         (SELECT count(*)::int FROM feed_social_marks m WHERE m.${col} = f.id AND m.kind = 'like') AS likes,
-        (SELECT count(*)::int FROM feed_social_comments c JOIN tenants ct ON ct.id = c.tenant_id WHERE c.${col} = f.id AND (ct.status = 'active' OR c.tenant_id = $1)) AS comments,
+        (SELECT count(*)::int FROM feed_social_comments c JOIN tenants ct ON ct.id = c.tenant_id WHERE c.${col} = f.id AND c.hidden_at IS NULL AND (ct.status = 'active' OR c.tenant_id = $1)) AS comments,
         EXISTS (SELECT 1 FROM feed_social_marks m WHERE m.${col} = f.id AND m.kind = 'like' AND m.user_id = $2) AS liked,
         EXISTS (SELECT 1 FROM feed_social_marks m WHERE m.${col} = f.id AND m.kind = 'save' AND m.user_id = $2) AS saved
       FROM ${table} f JOIN tenants t ON t.id = f.tenant_id
-      WHERE f.expires_at > now() AND (f.tenant_id = $1${others ? " OR t.status = 'active'" : ''})`, [tid(req), req.user.uid]);
+      WHERE f.expires_at > now() AND f.hidden_at IS NULL AND (f.tenant_id = $1${others ? " OR t.status = 'active'" : ''})`, [tid(req), req.user.uid]);
     for (const { id, ...r } of rows) out[`${type}:${id}`] = r;
   }
   res.json({ posts: out });
@@ -510,7 +510,7 @@ consultants.get('/posts/:type/:id/comments', socialLimiter, async (req, res) => 
   const { rows } = await q(`SELECT c.id, c.body, c.created_at, c.user_id AS author_id, t.name AS company, up.full_name AS author_name, up.photo AS author_photo,
       (c.user_id = $2 OR $4) AS can_delete
     FROM feed_social_comments c JOIN tenants t ON t.id = c.tenant_id LEFT JOIN user_profiles up ON up.user_id = c.user_id
-    WHERE c.${p.col} = $1 AND (t.status = 'active' OR c.tenant_id = $3) ORDER BY c.created_at LIMIT 200`, [p.id, req.user.uid, tid(req), p.mine]);
+    WHERE c.${p.col} = $1 AND c.hidden_at IS NULL AND (t.status = 'active' OR c.tenant_id = $3) ORDER BY c.created_at LIMIT 200`, [p.id, req.user.uid, tid(req), p.mine]);
   res.json({ rows });
 });
 

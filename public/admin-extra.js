@@ -17,8 +17,8 @@
     const t = $('#toast'); t.textContent = m; t.className = 'show' + (bad ? ' bad' : '');
     clearTimeout(toast.t); toast.t = setTimeout(() => { t.className = ''; }, 3500);
   };
-  async function api(path) {
-    const r = await fetch('/admin' + path, { headers: { 'x-admin-key': sessionStorage.getItem('ak') || '', 'x-admin-name': 'dashboard' } });
+  async function api(path, method) {
+    const r = await fetch('/admin' + path, { method: method || 'GET', headers: { 'x-admin-key': sessionStorage.getItem('ak') || '', 'x-admin-name': 'dashboard' } });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
     return j;
@@ -53,16 +53,47 @@
   }
 
   // ---- tabs ----
-  const views = { alerts: $('#v-alerts'), audit: $('#v-audit'), trends: $('#v-trends'), ai: $('#v-ai') };
+  const views = { mod: $('#v-mod'), alerts: $('#v-alerts'), audit: $('#v-audit'), trends: $('#v-trends'), ai: $('#v-ai') };
   const accEls = () => ['.bar', '.wrap', '.pager'].map($);
   let tab = 'accounts';
-  const loaders = { alerts: () => loadAlerts(), audit: () => { au.offset = 0; return loadAudit(); }, trends: () => loadTrends(), ai: () => loadAi() };
+  const loaders = { mod: () => { mo.offset = 0; return loadMod(); }, alerts: () => loadAlerts(), audit: () => { au.offset = 0; return loadAudit(); }, trends: () => loadTrends(), ai: () => loadAi() };
   function show(t) {
     tab = t;
     accEls().forEach((e) => { if (e) e.hidden = t !== 'accounts'; });
     Object.entries(views).forEach(([k, e]) => { e.hidden = k !== t; });
     document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
     if (loaders[t]) loaders[t]().catch((e) => toast(e.message, true));
+  }
+
+  // ---- moderation ----
+  const mo = { offset: 0 };
+  const modBadge = (n) => {
+    const b = document.querySelector('#tabs [data-tab="mod"]');
+    b.textContent = n ? 'Moderation (' + n + ')' : 'Moderation'; b.classList.toggle('warn', n > 0);
+  };
+  async function modAct(x, act) {
+    if (act === 'delete' && !confirm('Delete this ' + x.type + ' for ever? This cannot be undone. "Hide" can be restored.')) return;
+    if (act === 'dismiss' && !confirm('Remove all reports on this post?')) return;
+    try { await api('/moderation/' + x.type + '/' + x.id + '/' + act, 'POST'); toast('Done'); await loadMod(); }
+    catch (e) { toast(e.message, true); }
+  }
+  async function loadMod() {
+    const p = new URLSearchParams({ view: $('#mo-view').value, offset: mo.offset });
+    if ($('#mo-q').value.trim()) p.set('search', $('#mo-q').value.trim());
+    const d = await api('/moderation?' + p);
+    modBadge(d.open_reports);
+    const btn = (x, act, label, cls) => h('button', { class: cls || '', onclick: () => modAct(x, act) }, label);
+    $('#mo-box').replaceChildren(...d.rows.map((x) => h('article', { class: 'mo' + (x.hidden_at ? ' off' : '') },
+      h('div', { class: 'mo-head' }, h('span', { class: 'pill' }, x.kind), h('b', {}, x.company), h('span', { class: 'sub' }, (x.author_email || '-') + ' \u00b7 ' + fmt(x.created_at)),
+        x.hidden_at ? h('span', { class: 'pill suspended' }, 'hidden') : null, x.expired ? h('span', { class: 'pill' }, 'expired') : null,
+        x.reports ? h('span', { class: 'pill review' }, x.reports + (x.reports === 1 ? ' report' : ' reports')) : null),
+      x.title ? h('h4', {}, x.title) : null,
+      h('div', { class: 'mo-body' }, x.body),
+      x.reports ? h('div', { class: 'sub' }, 'Reported by: ' + x.reporters.join(', ')) : null,
+      h('div', { class: 'acts' }, x.hidden_at ? btn(x, 'restore', 'Restore', 'ok') : btn(x, 'hide', 'Hide'),
+        x.reports ? btn(x, 'dismiss', 'Dismiss reports') : null, btn(x, 'delete', 'Delete', 'danger')))));
+    if (!d.rows.length) $('#mo-box').append(h('p', { class: 'sub' }, 'Nothing here.'));
+    $('#mo-prev').disabled = mo.offset === 0; $('#mo-next').disabled = d.rows.length < 50;
   }
 
   // ---- alerts ----
@@ -147,6 +178,12 @@
   }
 
   // ---- wiring ----
+  const reloadMod = () => loadMod().catch((e) => toast(e.message, true));
+  let mt;
+  $('#mo-view').addEventListener('change', () => { mo.offset = 0; reloadMod(); });
+  $('#mo-q').addEventListener('input', () => { clearTimeout(mt); mt = setTimeout(() => { mo.offset = 0; reloadMod(); }, 300); });
+  $('#mo-prev').addEventListener('click', () => { mo.offset = Math.max(0, mo.offset - 50); reloadMod(); });
+  $('#mo-next').addEventListener('click', () => { mo.offset += 50; reloadMod(); });
   document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => show(b.dataset.tab)));
   $('#au-go').addEventListener('click', () => { au.offset = 0; loadAudit().catch((e) => toast(e.message, true)); });
   $('#au-csv').addEventListener('click', () => exportCsv().catch((e) => toast(e.message, true)));
@@ -157,6 +194,7 @@
   $('#refresh').addEventListener('click', () => { if (tab !== 'accounts') show(tab); else loadAlerts().catch(() => {}); });
 
   const app = $('#app');
-  new MutationObserver(() => { if (!app.hidden) { show('accounts'); loadAlerts().catch(() => {}); } }).observe(app, { attributes: true, attributeFilter: ['hidden'] });
+  new MutationObserver(() => { if (!app.hidden) { show('accounts'); loadAlerts().catch(() => {}); api('/moderation').then((d) => modBadge(d.open_reports)).catch(() => {}); } }).observe(app, { attributes: true, attributeFilter: ['hidden'] });
   if (!app.hidden) loadAlerts().catch(() => {});
+  if (!app.hidden) api('/moderation').then((d) => modBadge(d.open_reports)).catch(() => {});
 })();
