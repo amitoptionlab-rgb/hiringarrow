@@ -41,8 +41,8 @@ const searchLimiter = limiter(120, 10 * 60 * 1000, 'Too many searches. Try again
 const viewLimiter = limiter(300, 60 * 60 * 1000, 'Too many profile views. Try again later.');
 // Other tenants' profiles are only visible to approved (active) accounts: stops throw-away signups from scraping.
 // A post disappears for a company that reported it, and for everyone else once three companies have. Its owner still sees it.
-const notReported = (col, me) => `NOT EXISTS (SELECT 1 FROM post_marks r WHERE r.${col} = f.id AND r.kind = 'report' AND r.tenant_id = ${me})
-  AND (SELECT count(DISTINCT r.tenant_id) FROM post_marks r WHERE r.${col} = f.id AND r.kind = 'report') < 3`;
+const notReported = (col, me) => `NOT EXISTS (SELECT 1 FROM feed_social_marks r WHERE r.${col} = f.id AND r.kind = 'report' AND r.tenant_id = ${me})
+  AND (SELECT count(DISTINCT r.tenant_id) FROM feed_social_marks r WHERE r.${col} = f.id AND r.kind = 'report') < 3`;
 const canSeeOthers = async (req) => (await q('SELECT status FROM tenants WHERE id = $1', [tid(req)])).rows[0]?.status === 'active';
 
 function clean(b, create) {
@@ -482,10 +482,10 @@ consultants.get('/social', socialLimiter, async (req, res) => {
   const others = await canSeeOthers(req), out = {};
   for (const [type, [table, col]] of Object.entries(POST_TABLES)) {
     const { rows } = await q(`SELECT f.id::text AS id,
-        (SELECT count(*)::int FROM post_marks m WHERE m.${col} = f.id AND m.kind = 'like') AS likes,
-        (SELECT count(*)::int FROM post_comments c JOIN tenants ct ON ct.id = c.tenant_id WHERE c.${col} = f.id AND (ct.status = 'active' OR c.tenant_id = $1)) AS comments,
-        EXISTS (SELECT 1 FROM post_marks m WHERE m.${col} = f.id AND m.kind = 'like' AND m.user_id = $2) AS liked,
-        EXISTS (SELECT 1 FROM post_marks m WHERE m.${col} = f.id AND m.kind = 'save' AND m.user_id = $2) AS saved
+        (SELECT count(*)::int FROM feed_social_marks m WHERE m.${col} = f.id AND m.kind = 'like') AS likes,
+        (SELECT count(*)::int FROM feed_social_comments c JOIN tenants ct ON ct.id = c.tenant_id WHERE c.${col} = f.id AND (ct.status = 'active' OR c.tenant_id = $1)) AS comments,
+        EXISTS (SELECT 1 FROM feed_social_marks m WHERE m.${col} = f.id AND m.kind = 'like' AND m.user_id = $2) AS liked,
+        EXISTS (SELECT 1 FROM feed_social_marks m WHERE m.${col} = f.id AND m.kind = 'save' AND m.user_id = $2) AS saved
       FROM ${table} f JOIN tenants t ON t.id = f.tenant_id
       WHERE f.expires_at > now() AND (f.tenant_id = $1${others ? " OR t.status = 'active'" : ''})`, [tid(req), req.user.uid]);
     for (const { id, ...r } of rows) out[`${type}:${id}`] = r;
@@ -499,9 +499,9 @@ consultants.post('/posts/:type/:id/mark', socialLimiter, async (req, res) => {
   // Reports hide posts from others, so only approved accounts may send one.
   if (kind === 'report' && (p.mine || !p.others)) bad('You cannot report this post.');
   const args = [p.id, req.user.uid, kind];
-  if (bool(req.body.on)) await q(`INSERT INTO post_marks (${p.col}, user_id, kind, tenant_id) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, [...args, tid(req)]);
-  else await q(`DELETE FROM post_marks WHERE ${p.col} = $1 AND user_id = $2 AND kind = $3`, args);
-  const { rows: [n] } = await q(`SELECT count(*)::int AS likes FROM post_marks WHERE ${p.col} = $1 AND kind = 'like'`, [p.id]);
+  if (bool(req.body.on)) await q(`INSERT INTO feed_social_marks (${p.col}, user_id, kind, tenant_id) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, [...args, tid(req)]);
+  else await q(`DELETE FROM feed_social_marks WHERE ${p.col} = $1 AND user_id = $2 AND kind = $3`, args);
+  const { rows: [n] } = await q(`SELECT count(*)::int AS likes FROM feed_social_marks WHERE ${p.col} = $1 AND kind = 'like'`, [p.id]);
   res.json(n);
 });
 
@@ -509,7 +509,7 @@ consultants.get('/posts/:type/:id/comments', socialLimiter, async (req, res) => 
   const p = await findPost(req);
   const { rows } = await q(`SELECT c.id, c.body, c.created_at, c.user_id AS author_id, t.name AS company, up.full_name AS author_name, up.photo AS author_photo,
       (c.user_id = $2 OR $4) AS can_delete
-    FROM post_comments c JOIN tenants t ON t.id = c.tenant_id LEFT JOIN user_profiles up ON up.user_id = c.user_id
+    FROM feed_social_comments c JOIN tenants t ON t.id = c.tenant_id LEFT JOIN user_profiles up ON up.user_id = c.user_id
     WHERE c.${p.col} = $1 AND (t.status = 'active' OR c.tenant_id = $3) ORDER BY c.created_at LIMIT 200`, [p.id, req.user.uid, tid(req), p.mine]);
   res.json({ rows });
 });
@@ -518,13 +518,13 @@ consultants.post('/posts/:type/:id/comments', commentLimiter, async (req, res) =
   const p = await findPost(req);
   if (!p.others) throw new HttpError(403, 'You can comment once your account is approved.');
   const body = redact(txt(req.body?.body, 500)) || bad('Write something first.');
-  await q(`INSERT INTO post_comments (${p.col}, tenant_id, user_id, body) VALUES ($1, $2, $3, $4)`, [p.id, tid(req), req.user.uid, body]);
+  await q(`INSERT INTO feed_social_comments (${p.col}, tenant_id, user_id, body) VALUES ($1, $2, $3, $4)`, [p.id, tid(req), req.user.uid, body]);
   res.status(201).json({ ok: true });
 });
 
 // A comment can be removed by its writer or by the company that owns the post.
 consultants.delete('/comments/:id', async (req, res) => {
-  const { rowCount } = await q(`DELETE FROM post_comments c WHERE c.id = $1 AND (c.user_id = $2
+  const { rowCount } = await q(`DELETE FROM feed_social_comments c WHERE c.id = $1 AND (c.user_id = $2
       OR EXISTS (SELECT 1 FROM feed_posts f WHERE f.id = c.feed_id AND f.tenant_id = $3)
       OR EXISTS (SELECT 1 FROM hotlist_posts h WHERE h.id = c.hotlist_id AND h.tenant_id = $3))`, [uuid(req.params.id), req.user.uid, tid(req)]);
   if (!rowCount) throw new HttpError(404, 'Comment not found.');
