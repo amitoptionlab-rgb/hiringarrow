@@ -19,6 +19,8 @@ export const TYPES = {
   divider: { label: 'Divider', icon: '―', def: () => ({}) },
   spacer: { label: 'Spacer', icon: '↕', def: () => ({ height: 24 }) },
   html: { label: 'Custom HTML', icon: '</>', def: () => ({ code: '<p>Your HTML</p>' }) },
+  // Made from the Consultants page, so it is not offered in the block list.
+  hotlist: { label: 'Hotlist', hidden: true, def: () => ({ rows: [] }) },
 };
 const FIELDS = {
   heading: [['text', 'Headline', 'text'], ['size', 'Size (px)', 'number'], ['align', 'Alignment', 'align']],
@@ -29,6 +31,7 @@ const FIELDS = {
   spacer: [['height', 'Height (px)', 'number']],
   html: [['code', 'HTML', 'area']],
   divider: [],
+  hotlist: [],
 };
 export const mk = (type, props) => ({ id: uid(), type, props: { ...TYPES[type].def(), ...props } });
 
@@ -55,6 +58,14 @@ const fmt = (t, accent) => esc(t).split(/\n{2,}/).map((par) => `<p style="margin
   .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
   .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (m, l, u) => `<a href="${u}" style="color:${accent}">${l}</a>`)}</p>`).join('');
 
+function hotlist(rows, T) {
+  const cell = 'padding:9px 8px;border-bottom:1px solid #dddddd;vertical-align:top;text-align:left;font-size:13px;line-height:1.45;word-break:break-word';
+  const head = ['Consultant', 'Skills', 'Experience', 'Location'].map((h) => `<th style="${cell};background:#f4f4f4">${h}</th>`).join('');
+  const lines = (...a) => a.filter(Boolean).map(esc).join('<br>');
+  const body = (Array.isArray(rows) ? rows : []).map((r) => `<tr><td style="${cell}"><strong>${esc(r.name)}</strong><br>${esc(r.title)}</td><td style="${cell}">${esc(r.skills)}</td><td style="${cell}">${lines(r.exp, r.auth, r.rate)}</td><td style="${cell}">${lines(r.loc, r.avail)}</td></tr>`).join('');
+  return `<tr><td style="padding:8px 20px;color:${T}"><table width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></td></tr>`;
+}
+
 function row(b, st, canvas) {
   const p = b.props, A = color(st.accent, DEFAULT_STYLE.accent), T = color(st.text, DEFAULT_STYLE.text);
   switch (b.type) {
@@ -74,6 +85,7 @@ function row(b, st, canvas) {
     case 'divider': return '<tr><td style="padding:12px 32px"><hr style="border:0;border-top:1px solid #dddddd;margin:0"></td></tr>';
     case 'spacer': { const h = clamp(p.height, 4, 120, 24); return `<tr><td style="height:${h}px;line-height:${h}px;font-size:1px">&nbsp;</td></tr>`; }
     case 'html': return canvas ? `<tr><td style="padding:8px 32px"><div class="ph">Custom HTML block (shown in Preview)</div></td></tr>` : `<tr><td style="padding:8px 32px">${p.code || ''}</td></tr>`;
+    case 'hotlist': return hotlist(p.rows, T);
     default: return '';
   }
 }
@@ -115,7 +127,7 @@ export function createBuilder(root, { html, onChange }) {
   const restore = (i) => { hi = i; state = JSON.parse(hist[hi]); if (!state.blocks.find((b) => b.id === sel)) sel = null; renderCanvas(); renderInspector(); emit(); updateUndo(); };
 
   root.innerHTML = `<div class="bld"><aside class="bp" aria-label="Blocks"><h3>Blocks</h3><p class="muted small">Drag onto the email, or click to add.</p>
-    ${Object.entries(TYPES).map(([k, t]) => `<button type="button" class="pal" draggable="true" data-b="add" data-type="${k}"><span aria-hidden="true">${t.icon}</span>${t.label}</button>`).join('')}
+    ${Object.entries(TYPES).filter(([, t]) => !t.hidden).map(([k, t]) => `<button type="button" class="pal" draggable="true" data-b="add" data-type="${k}"><span aria-hidden="true">${t.icon}</span>${t.label}</button>`).join('')}
     <h3>Start from</h3>${Object.entries(TEMPLATES).map(([k, t]) => `<button type="button" class="pal ghost" data-b="tpl" data-tpl="${k}">${t.label}</button>`).join('')}
     <div class="hist"><button type="button" class="small ghost" data-b="undo">Undo</button><button type="button" class="small ghost" data-b="redo">Redo</button></div></aside>
     <section class="bc-wrap" aria-label="Email design"><div class="bc" data-b="canvas"></div></section>
@@ -138,8 +150,9 @@ export function createBuilder(root, { html, onChange }) {
   function renderInspector() {
     const b = state.blocks.find((x) => x.id === sel), el = $('.bi');
     if (b) {
-      el.innerHTML = `<h3>${TYPES[b.type].label}</h3>${FIELDS[b.type].map(([k, l, kind]) => field(l, k, kind, b.props[k])).join('') || '<p class="muted small">Nothing to set for this block.</p>'}
+      el.innerHTML = `<h3>${TYPES[b.type].label}</h3>${FIELDS[b.type].map(([k, l, kind]) => field(l, k, kind, b.props[k])).join('') || (b.type === 'hotlist' ? '' : '<p class="muted small">Nothing to set for this block.</p>')}
         ${b.type === 'text' ? '<p class="muted small">Use **bold**, [link text](https://…) and {{first_name | there}}. A blank line starts a new paragraph.</p>' : ''}
+        ${b.type === 'hotlist' ? b.props.rows.map((r, i) => `<p class="small">${esc(r.name)} <button type="button" class="ghost small" data-b="hl-del" data-i="${i}">Remove</button></p>`).join('') : ''}
         <button type="button" class="ghost small" data-b="deselect">Email style</button>`;
     } else {
       const s = state.style;
@@ -166,6 +179,7 @@ export function createBuilder(root, { html, onChange }) {
     if (a === 'tpl') { if (state.blocks.length && !confirm('Replace the current design with this template?')) return; state.blocks = TEMPLATES[t.dataset.tpl].blocks(); sel = null; renderCanvas(); renderInspector(); return commit(); }
     if (a === 'undo' && hi > 0) return restore(hi - 1);
     if (a === 'redo' && hi < hist.length - 1) return restore(hi + 1);
+    if (a === 'hl-del') { const b = state.blocks.find((x) => x.id === sel); b.props.rows.splice(+t.dataset.i, 1); renderCanvas(); renderInspector(); return commit(); }
     if (a === 'deselect') { sel = null; renderCanvas(); return renderInspector(); }
     if (a === 'up' || a === 'down') { const i = idx(id), j = a === 'up' ? i - 1 : i + 1; if (j < 0 || j >= state.blocks.length) return; [state.blocks[i], state.blocks[j]] = [state.blocks[j], state.blocks[i]]; renderCanvas(); return commit(); }
     if (a === 'dup') { const i = idx(id), c = JSON.parse(JSON.stringify(state.blocks[i])); c.id = uid(); return insert(c, i + 1); }

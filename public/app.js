@@ -1,4 +1,4 @@
-import { createBuilder, hasDesign, newDesign, TEMPLATES } from '/editor.js';
+import { createBuilder, hasDesign, newDesign, toHtml, mk, DEFAULT_STYLE, TEMPLATES } from '/editor.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1033,26 +1033,21 @@ async function cHotMake() {
   if (!subject) throw new Error('Add a subject line.');
   if (!from_name) throw new Error('Add a From name.');
   if (!from_email) throw new Error('Add a From email on your verified domain.');
-  const th = 'padding:8px 10px;border:1px solid #d9d9d9;background:#f4f4f4;text-align:left;font:600 13px Arial,sans-serif';
-  const td = 'padding:8px 10px;border:1px solid #d9d9d9;vertical-align:top;font:13px Arial,sans-serif';
-  const head = ['Consultant', 'Skills', 'Exp', 'Work auth', 'Location', 'Available'].concat(showRate ? ['Rate'] : []);
-  const tr = rows.map((x) => {
-    const cells = [
-      '<b>' + esc(x.full_name) + '</b><br>' + esc(x.title || ''),
-      esc((x.skills || []).slice(0, 8).join(', ')),
-      x.experience_yrs != null ? esc(x.experience_yrs) + ' yrs' : '–',
-      esc(x.work_auth || '–'),
-      esc(cWhere(x) || '–'),
-      x.available_from ? esc(cDate(x.available_from)) : '–',
-    ].concat(showRate ? [x.rate_usd_hr != null ? '$' + esc(x.rate_usd_hr) + '/hr' : '–'] : []);
-    return '<tr>' + cells.map((c) => '<td style="' + td + '">' + c + '</td>').join('') + '</tr>';
-  }).join('');
-  const html = '<div style="font:14px/1.5 Arial,sans-serif;color:#111"><p>Hi,</p><p>Consultants available now:</p>'
-    + '<table cellpadding="0" cellspacing="0" style="border-collapse:collapse;width:100%"><thead><tr>'
-    + head.map((h) => '<th style="' + th + '">' + h + '</th>').join('') + '</tr></thead><tbody>' + tr + '</tbody></table>'
-    + '<p>Reply to this email for full profiles and resumes.</p></div>';
+  const list = rows.map((x) => ({
+    name: x.full_name, title: x.title || '', skills: (x.skills || []).slice(0, 8).join(', '),
+    exp: x.experience_yrs != null ? x.experience_yrs + ' yrs' : '',
+    auth: x.work_auth || '', loc: cWhere(x) || '',
+    avail: x.available_from ? 'Available ' + cDate(x.available_from) : '',
+    // A hidden rate is never stored in the draft.
+    rate: showRate && x.rate_usd_hr != null ? '$' + x.rate_usd_hr + '/hr' : '',
+  }));
+  const html = toHtml({ style: { ...DEFAULT_STYLE }, blocks: [
+    mk('text', { text: 'Hi {{first_name | there}},\n\nConsultants available now:' }),
+    mk('hotlist', { rows: list }),
+    mk('text', { text: 'Reply to this email for full profiles and resumes.' }),
+  ] });
   const name = 'Hotlist ' + new Date().toLocaleDateString('en-CA');
-  const res = await api('/campaigns', { method: 'POST', body: { name, subject, from_name, from_email, html, list_id } });
+  const res = await api('/campaigns', { method: 'POST', body: { name, subject, from_name, from_email, reply_to: me.email || '', html, list_id } });
   closeModal(); toast('Draft campaign created.');
   location.hash = '#/campaigns/' + res.id;
 }
