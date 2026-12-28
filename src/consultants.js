@@ -410,7 +410,8 @@ consultants.get('/hotlists', searchLimiter, async (req, res) => {
   if (wa) match += ` AND c.work_auth = ${add(wa)}`;
   const st = txt(req.query.state, 60);
   if (st) match += ` AND lower(c.state) = ${add(st.toLowerCase())}`;
-  const { rows } = await q(`SELECT h.id, h.title, h.created_at, h.expires_at, t.name AS company, (h.tenant_id = $1) AS mine,
+  if (req.query.company) match += ` AND h.tenant_id = ${add(uuid(req.query.company))}`;
+  const { rows } = await q(`SELECT h.id, h.title, h.created_at, h.expires_at, t.name AS company, h.tenant_id AS company_id, (h.tenant_id = $1) AS mine,
       json_agg(json_build_object('id', c.id, 'full_name', c.full_name, 'title', c.title, 'skills', c.skills, 'experience_yrs', c.experience_yrs,
         'work_auth', c.work_auth, 'city', c.city, 'state', c.state, 'remote_ok', c.remote_ok) ORDER BY c.full_name) AS people
     FROM hotlist_posts h
@@ -419,6 +420,37 @@ consultants.get('/hotlists', searchLimiter, async (req, res) => {
     WHERE h.expires_at > now() AND (h.tenant_id = $1${others ? " OR t.status = 'active'" : ''})${match}
     GROUP BY h.id, t.name ORDER BY h.created_at DESC LIMIT 50`, p);
   res.json({ rows: rows.map((h) => (h.mine ? h : { ...h, people: h.people.map((x) => ({ ...x, full_name: maskName(x.full_name) })) })), searched_others: others });
+});
+
+// ---------- company profile ----------
+consultants.get('/companies/:id', searchLimiter, async (req, res) => {
+  const id = req.params.id === 'me' ? tid(req) : uuid(req.params.id);
+  const mine = id === tid(req);
+  if (!mine && !await canSeeOthers(req)) throw new HttpError(404, 'Company not found.');
+  const { rows: [c] } = await q(`SELECT t.id, t.name, t.status, coalesce(p.about, '') AS about, coalesce(p.location, '') AS location,
+      coalesce(p.website, '') AS website, coalesce(p.contact_email, '') AS contact_email
+    FROM tenants t LEFT JOIN company_profiles p ON p.tenant_id = t.id WHERE t.id = $1`, [id]);
+  if (!c || (!mine && c.status !== 'active')) throw new HttpError(404, 'Company not found.');
+  const { status: _s, ...pub } = c;
+  res.json({ ...pub, mine, can_edit: mine && req.user.role !== 'member' });
+});
+
+consultants.put('/companies/me', postLimiter, async (req, res) => {
+  if (req.user.role === 'member') throw new HttpError(403, 'Only the account owner or an admin can edit the company profile.');
+  const b = req.body || {};
+  const about = txt(b.about, 1000) || '', location = txt(b.location, 80) || '';
+  const email = txt(b.contact_email, 200) || '';
+  if (email && !/^[^\s@<>"']+@[^\s@<>"']+\.[a-z]{2,}$/i.test(email)) bad('Enter a valid contact email.');
+  let website = txt(b.website, 200) || '';
+  if (website) {
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(website)) website = `https://${website}`;
+    let u; try { u = new URL(website); } catch { bad('Enter a valid website.'); }
+    if (!['http:', 'https:'].includes(u.protocol) || !u.hostname.includes('.')) bad('Enter a valid website.');
+    website = u.href;
+  }
+  await q(`INSERT INTO company_profiles (tenant_id, about, location, website, contact_email) VALUES ($1, $2, $3, $4, $5)
+    ON CONFLICT (tenant_id) DO UPDATE SET about = $2, location = $3, website = $4, contact_email = $5, updated_at = now()`, [tid(req), about, location, website, email]);
+  res.json({ ok: true });
 });
 
 consultants.delete('/hotlists/:id', async (req, res) => {
