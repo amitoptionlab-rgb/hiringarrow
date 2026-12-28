@@ -24,7 +24,7 @@ async function alert(msg) {
 
 export async function checkTenants() {
   const { rows } = await pool.query(
-    `SELECT tenant_id, name, sent_7d, bounce_pct, complaint_pct, unsub_pct
+    `SELECT tenant_id, name, sent_7d, complaints_7d, bounce_pct, complaint_pct, unsub_pct
        FROM tenant_health
       WHERE status = 'active' AND sent_7d >= $1`,
     [MIN_SAMPLE]
@@ -37,7 +37,7 @@ export async function checkTenants() {
 
     const reasons = [];
     if (b >= LIMITS.bounce) reasons.push(`bounce ${b}%`);
-    if (c >= LIMITS.complaint) reasons.push(`complaint ${c}%`);
+    if (c >= LIMITS.complaint && Number(r.complaints_7d) >= 2) reasons.push(`complaint ${c}%`);
     if (u >= LIMITS.unsub) reasons.push(`unsubscribe ${u}%`);
 
     if (reasons.length) {

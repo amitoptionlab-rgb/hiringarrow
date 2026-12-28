@@ -25,7 +25,7 @@ async function circuitTripped(campaignId) {
   const c = config.circuit;
   let reason = null;
   if (r.sent >= c.minSample) {
-    if (r.complained / r.sent > c.complaintRate) reason = `complaint rate ${(100 * r.complained / r.sent).toFixed(2)}%`;
+    if (r.complained >= 2 && r.complained / r.sent > c.complaintRate) reason = `complaint rate ${(100 * r.complained / r.sent).toFixed(2)}%`;
     else if (r.bounced / r.sent > c.bounceRate) reason = `bounce rate ${(100 * r.bounced / r.sent).toFixed(1)}%`;
   }
   if (reason) {
