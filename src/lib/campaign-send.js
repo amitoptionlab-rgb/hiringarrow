@@ -66,6 +66,7 @@ export async function startCampaign(tenantId, c) {
     return { preflight: { errors: pf.errors, warnings: pf.warnings, score: pf.score } };
   }
   const al = await allowance(tenantId, pf.domain);
+  if (!al.paid) throw new HttpError(402, 'Sending to contacts needs a paid plan. Choose a plan and try again.');
   if (al.allowed <= 0) throw new HttpError(429, al.month.used >= al.month.limit ? "You have used this month's email quota. Upgrade your plan." : "You have reached today's sending limit. It resets at midnight, and new domains ramp up gradually.");
 
   const rec = await audience({ tenantId, listId: c.list_id, segment: c.segment, campaignId: c.id, limit: al.allowed + 1 });
