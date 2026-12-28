@@ -667,8 +667,8 @@ async function consultantsPage() {
   CS.mine = m.rows;
   const tabBtn = (k, l) => `<button type="button" class="${CS.tab === k ? '' : 'ghost'}" data-c="tab" data-t="${k}">${l}</button>`;
   await shell('consultants', `<div class="head"><div><h1>Consultants</h1><p class="muted">Add your bench, upload resumes and search profiles. Contact details are never shown to other companies.</p></div><div class="actions"><button type="button" class="ghost" data-c="bulk">Upload resumes</button><button type="button" data-c="new">Add consultant</button></div></div>
-  <div class="actions" style="margin-bottom:12px">${tabBtn('search', 'Search')}${tabBtn('match', 'JD match')}${tabBtn('feed', 'Hotlists')}${tabBtn('short', 'Shortlist')}${tabBtn('mine', `My profiles (${m.total})`)}</div><div id="cs-body"></div>`);
-  if (CS.tab === 'feed') await cDrawFeed(); else if (CS.tab === 'short') await cDrawShortlist(); else if (CS.tab === 'mine') cDrawMine(); else if (CS.tab === 'match') cDrawMatch(); else await cDrawSearch();
+  <div class="actions" style="margin-bottom:12px">${tabBtn('search', 'Search')}${tabBtn('match', 'JD match')}${tabBtn('feed', 'Hotlists')}${tabBtn('short', 'Shortlist')}${tabBtn('mine', `My profiles (${m.total})`)}${tabBtn('company', 'Company profile')}</div><div id="cs-body"></div>`);
+  if (CS.tab === 'company') await cDrawCompany(); else if (CS.tab === 'feed') await cDrawFeed(); else if (CS.tab === 'short') await cDrawShortlist(); else if (CS.tab === 'mine') cDrawMine(); else if (CS.tab === 'match') cDrawMatch(); else await cDrawSearch();
 }
 
 function cBulkOpen() {
@@ -1025,11 +1025,35 @@ function cPostCard(h) {
     <div>${cChips(x.skills)}</div></div>`;
   const more = h.people.slice(3);
   return `<article class="panel">
-    <div style="display:flex;gap:10px;align-items:center">${cAvatar(h.company)}<div><b>${esc(h.company)}</b>${h.mine ? ' <span class="badge">yours</span>' : ''}<div class="muted small">${cSince(h.created_at)} · ${h.people.length} consultant(s) · expires ${esc(cDate(h.expires_at))}</div></div></div>
+    <div style="display:flex;gap:10px;align-items:center">${cAvatar(h.company)}<div><button type="button" class="cname" data-c="company" data-id="${h.company_id}">${esc(h.company)}</button>${h.mine ? ' <span class="badge">yours</span>' : ''}<div class="muted small">${cSince(h.created_at)} · ${h.people.length} consultant(s) · expires ${esc(cDate(h.expires_at))}</div></div></div>
     <p style="margin:12px 0;font-size:16px;overflow-wrap:anywhere">${esc(h.title)}</p>
     ${h.people.slice(0, 3).map(person).join('')}
     ${more.length ? `<details><summary>See ${more.length} more</summary>${more.map(person).join('')}</details>` : ''}
     ${h.mine ? `<div class="actions" style="margin-top:8px"><button type="button" class="ghost small" data-c="post-del" data-id="${h.id}">Delete post</button></div>` : ''}</article>`;
+}
+
+async function cDrawCompany() {
+  const id = CS.company || 'me';
+  const c = await api('/consultants/companies/' + id);
+  const posts = (await api('/consultants/hotlists?company=' + c.id)).rows;
+  const edit = c.can_edit ? `<details class="panel"${c.about ? '' : ' open'}><summary><b>Edit profile</b></summary>
+    <p class="muted small">Other approved companies can see everything you enter here.</p>
+    <label>About<textarea id="co-about" rows="4" maxlength="1000">${esc(c.about)}</textarea></label>
+    <label>Location<input id="co-location" maxlength="80" value="${esc(c.location)}"></label>
+    <label>Website<input id="co-website" maxlength="200" value="${esc(c.website)}" placeholder="yourcompany.com"></label>
+    <label>Public contact email (optional)<input id="co-email" maxlength="200" value="${esc(c.contact_email)}"></label>
+    <div class="actions"><button type="button" data-c="co-save">Save</button></div></details>` : '';
+  $('#cs-body').innerHTML = `<div style="max-width:680px;margin:0 auto"><div class="panel">
+    <div style="display:flex;gap:12px;align-items:center">${cAvatar(c.name)}<div><h2 style="margin:0">${esc(c.name)}</h2><div class="muted small">${esc(c.location)}</div></div></div>
+    ${c.about ? `<p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(c.about)}</p>` : '<p class="muted">No description yet.</p>'}
+    <p class="small">${c.website ? `<a href="${esc(c.website)}" target="_blank" rel="noopener noreferrer nofollow">Website</a>` : ''} ${c.contact_email ? `<a href="mailto:${esc(c.contact_email)}">${esc(c.contact_email)}</a>` : ''}</p></div>
+    ${edit}<h3>Live hotlists</h3>${posts.length ? posts.map(cPostCard).join('') : '<div class="panel"><p>No live hotlists.</p></div>'}</div>`;
+}
+
+async function cCompanySave() {
+  await api('/consultants/companies/me', { method: 'PUT', body: { about: $('#co-about').value, location: $('#co-location').value, website: $('#co-website').value, contact_email: $('#co-email').value } });
+  toast('Profile saved.');
+  await cDrawCompany();
 }
 
 function cPostOpen() {
@@ -1247,7 +1271,9 @@ document.addEventListener('click', (ev) => {
   const t = ev.target.closest('[data-c]'); if (!t) return;
   const { c, id } = t.dataset;
   if (c === 'close') return closeModal();
-  if (c === 'tab') { CS.tab = t.dataset.t; return busy(null, consultantsPage); }
+  if (c === 'company') { CS.tab = 'company'; CS.company = id; return busy(null, consultantsPage); }
+  if (c === 'co-save') return busy(t, cCompanySave);
+  if (c === 'tab') { CS.company = null; CS.tab = t.dataset.t; return busy(null, consultantsPage); }
   if (c === 'new') return cOpenForm(null);
   if (c === 'bulk') return cBulkOpen();
   if (c === 'bulk-go') return busy(t, cBulkRun);
@@ -1258,7 +1284,7 @@ document.addEventListener('click', (ev) => {
   if (c === 'post') return cPostOpen();
   if (c === 'post-make') return busy(t, cPostMake);
   if (c === 'feed') return busy(t, cRunFeed);
-  if (c === 'post-del') { if (!confirm('Delete this post?')) return; return busy(t, async () => { await api('/consultants/hotlists/' + id, { method: 'DELETE' }); await cRunFeed(); }); }
+  if (c === 'post-del') { if (!confirm('Delete this post?')) return; return busy(t, async () => { await api('/consultants/hotlists/' + id, { method: 'DELETE' }); await ($('#hf-results') ? cRunFeed() : cDrawCompany()); }); }
   if (c === 'view') { window.open('#/consultants/' + id, '_blank'); return; }
   if (c === 'search') return busy(t, () => cRunSearch(1));
   if (c === 'match') return busy(t, cRunMatch);
