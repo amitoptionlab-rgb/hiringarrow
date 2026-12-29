@@ -3,6 +3,7 @@ import { q, HttpError } from '../db.js';
 import { enqueueMessages } from '../queue.js';
 import { allowance } from './limits.js';
 import { preflight } from './preflight.js';
+import { hasCompanyEmail, NEED_COMPANY_EMAIL } from './company-email.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UNITS = { minutes: 60e3, hours: 3600e3, days: 864e5 };
@@ -50,6 +51,7 @@ export async function validateForActivation(a) {
   const errors = [], warnings = [];
   const { rows: [tenant] } = await q('SELECT postal_address FROM tenants WHERE id = $1', [a.tenant_id]);
   const { rows: [domain] } = await q('SELECT * FROM sending_domains WHERE tenant_id = $1 AND domain = $2', [a.tenant_id, (a.from_email || '').split('@')[1] || '']);
+  if (!(await hasCompanyEmail(a.tenant_id))) errors.push(NEED_COMPANY_EMAIL);
   if (!a.steps.length) errors.push('Add at least one step.');
   if (!a.steps.some((s) => s.type === 'email')) errors.push('A journey needs at least one email step.');
   if (!a.from_name || !a.from_email) errors.push('Set the From name and From email.');
@@ -145,6 +147,9 @@ async function processRun(run, cache) {
   let tStatus = cache.get(`tenant:${a.tenant_id}`);
   if (tStatus === undefined) { tStatus = (await q('SELECT status FROM tenants WHERE id = $1', [a.tenant_id])).rows[0]?.status ?? null; cache.set(`tenant:${a.tenant_id}`, tStatus); }
   if (tStatus !== 'active') return save(run, run.step_idx, new Date(Date.now() + 10 * 60_000));
+  let company = cache.get(`company:${a.tenant_id}`);
+  if (company === undefined) { company = await hasCompanyEmail(a.tenant_id); cache.set(`company:${a.tenant_id}`, company); }
+  if (!company) return save(run, run.step_idx, new Date(Date.now() + 10 * 60_000));
   const { rows: [c] } = await q(`SELECT c.*, EXISTS (SELECT 1 FROM suppressions s WHERE s.tenant_id = c.tenant_id AND s.email = c.email) AS suppressed FROM contacts c WHERE c.id = $1`, [run.contact_id]);
   if (!c || c.status !== 'subscribed' || c.suppressed) return finish(run, 'exited', 'unsubscribed');
 

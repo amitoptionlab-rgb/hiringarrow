@@ -1,4 +1,5 @@
 import dns from 'node:dns/promises';
+import { config } from '../config.js';
 
 const FREE = new Set([
   'gmail.com','googlemail.com','yahoo.com','yahoo.in','yahoo.co.in','ymail.com','outlook.com','hotmail.com',
@@ -24,5 +25,7 @@ export async function hasMx(domain) {
 }
 
 export function isFreeEmail(email) { const d = domainOf(email); return !!d && FREE.has(d); }
+// Anyone can open a free mailbox, so these addresses must always be confirmed, whatever REQUIRE_EMAIL_VERIFY says.
+export const needsEmailVerify = (email) => config.requireEmailVerify || isFreeEmail(email);
 
 ['email.com','pm.me','rocketmail.com','gmx.net','yahoo.co.uk','hotmail.co.uk','live.in'].forEach((d) => FREE.add(d));

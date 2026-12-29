@@ -69,10 +69,18 @@ pub.post('/u/:token', async (req, res) => {
 });
 
 // ---------- account email verification ----------
+// The button (POST) confirms, so mail scanners opening the link change nothing.
+const badVerify = () => page('Verify email', '<h1>This link is not valid or has expired</h1><p class="muted">Log in again and we will send you a new one.</p>');
 pub.get('/verify/:token', async (req, res) => {
   const id = verifyTimed('v', req.params.token);
-  if (!id || !UUID.test(id)) return res.status(400).send(page('Verify email', '<h1>This link is not valid or has expired</h1><p class="muted">Log in again and we will send you a new one.</p>'));
-  await q('UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1', [id]);
+  const { rows: [u] } = id && UUID.test(id) ? await q('SELECT email FROM users WHERE id = $1', [id]) : { rows: [] };
+  if (!u) return res.status(400).send(badVerify());
+  res.send(page('Verify email', `<h1>Confirm your email</h1><p>Activate the account for <b>${esc(u.email)}</b>?</p><p class="muted">Confirm only if you signed up.</p><form method="post"><button>Yes, confirm</button></form>`));
+});
+pub.post('/verify/:token', async (req, res) => {
+  const id = verifyTimed('v', req.params.token);
+  const { rowCount } = id && UUID.test(id) ? await q('UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1', [id]) : { rowCount: 0 };
+  if (!rowCount) return res.status(400).send(badVerify());
   res.send(page('Email verified', '<h1>Email verified</h1><p><a href="/">Log in to your account</a></p>'));
 });
 

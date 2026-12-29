@@ -5,6 +5,7 @@ import { preflight } from './preflight.js';
 import { allowance } from './limits.js';
 import { audience } from './audience.js';
 import { isManagedDomain, managedChecks } from './managed-sender.js';
+import { hasCompanyEmail, NEED_COMPANY_EMAIL } from './company-email.js';
 
 export async function runPreflight(tenantId, c) {
   const { rows: [tenant] } = await q('SELECT id, name, created_at, postal_address FROM tenants WHERE id = $1', [tenantId]);
@@ -59,6 +60,8 @@ export async function startCampaign(tenantId, c) {
   const { rows: [t] } = await q('SELECT status FROM tenants WHERE id = $1', [tenantId]);
   if (t.status === 'review') throw new HttpError(403, 'Your account is awaiting approval. You can build campaigns and send yourself test emails now; sending to contacts unlocks once we approve your account.');
   if (t.status !== 'active') throw new HttpError(403, 'Sending is disabled on your account. Contact support.');
+
+  if (!(await hasCompanyEmail(tenantId))) throw new HttpError(403, NEED_COMPANY_EMAIL);
 
   const pf = await runPreflight(tenantId, c);
   if (!pf.ok) {
