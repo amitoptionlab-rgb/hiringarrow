@@ -1,10 +1,17 @@
 import nodemailer from 'nodemailer';
+import { SESv2Client, SendEmailCommand } from '@aws-sdk/client-sesv2';
 import { config } from '../config.js';
 
 const make = (url) => (url === 'log'
   ? nodemailer.createTransport({ jsonTransport: true })
   : nodemailer.createTransport(url, { pool: true, maxConnections: 5, maxMessages: 200, connectionTimeout: 8000, greetingTimeout: 8000 }));
-const primary = make(config.mailDriver === 'smtp' ? config.smtpUrl : 'log');
+// 'ses' sends through the SES API over HTTPS, for hosts that block SMTP ports.
+const makeSes = () => {
+  const { region, accessKeyId, secretAccessKey } = config.ses;
+  const sesClient = new SESv2Client({ region, credentials: { accessKeyId, secretAccessKey }, requestHandler: { connectionTimeout: 8000, requestTimeout: 15000 } });
+  return nodemailer.createTransport({ SES: { sesClient, SendEmailCommand } });
+};
+const primary = config.mailDriver === 'ses' ? makeSes() : make(config.mailDriver === 'smtp' ? config.smtpUrl : 'log');
 const fallback = config.smtpFallbackUrl ? make(config.smtpFallbackUrl) : null;
 let primaryDownUntil = 0;
 
@@ -24,8 +31,11 @@ export async function sendMail(opts) {
   let lastErr;
   for (const [via, t] of order) {
     try {
-      const info = await t.sendMail(opts);
-      return { info, providerMsgId: providerId(info), via };
+      const viaSes = via === 'primary' && config.mailDriver === 'ses';
+      const set = config.ses.configurationSet;
+      const info = await t.sendMail(viaSes && set ? { ...opts, ses: { ConfigurationSetName: set } } : opts);
+      // The API answers with the bare SES message id, the same one its SNS events carry.
+      return { info, providerMsgId: viaSes ? info.response : providerId(info), via };
     } catch (e) {
       lastErr = e;
       if (!providerProblem(e)) throw e;

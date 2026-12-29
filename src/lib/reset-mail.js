@@ -7,7 +7,7 @@ export const RESET_TTL_SEC = 30 * 60;
 export async function sendResetMail(email, token) {
   // The token sits after "#", so it never reaches server or proxy logs.
   const link = config.baseUrl + '/#reset=' + token;
-  if (config.mailDriver !== 'smtp') console.log('[reset] link for ' + email + ': ' + link);
+  if (config.mailDriver === 'log') console.log('[reset] link for ' + email + ': ' + link);
   try {
     await sendMail({
       from: config.systemFrom,
