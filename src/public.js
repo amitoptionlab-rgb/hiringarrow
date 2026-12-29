@@ -76,6 +76,31 @@ pub.get('/verify/:token', async (req, res) => {
   res.send(page('Email verified', '<h1>Email verified</h1><p><a href="/">Log in to your account</a></p>'));
 });
 
+// ---------- extra login email: the button (POST) confirms, so mail scanners opening the link change nothing ----------
+const badLink = () => page('Login email', '<h1>This link is not valid or has expired</h1><p class="muted">Add the email again from My profile.</p>');
+pub.get('/add-email/:token', async (req, res) => {
+  const id = verifyTimed('ae', req.params.token);
+  const { rows: [r] } = id && UUID.test(id) ? await q('SELECT e.email, u.email AS account FROM user_emails e JOIN users u ON u.id = e.user_id WHERE e.id = $1', [id]) : { rows: [] };
+  if (!r) return res.status(400).send(badLink());
+  res.send(page('Login email', `<h1>Add login email</h1><p>Allow <b>${esc(r.email)}</b> to log in to the account <b>${esc(r.account)}</b>?</p><p class="muted">Confirm only if that is your account.</p><form method="post"><button>Yes, confirm</button></form>`));
+});
+pub.post('/add-email/:token', async (req, res) => {
+  const id = verifyTimed('ae', req.params.token);
+  if (!id || !UUID.test(id)) return res.status(400).send(badLink());
+  let row;
+  try {
+    ({ rows: [row] } = await q(
+      `UPDATE user_emails e SET verified_at = COALESCE(e.verified_at, now()) WHERE e.id = $1
+       AND NOT EXISTS (SELECT 1 FROM users u WHERE u.email = e.email) RETURNING e.email, e.user_id`, [id]));
+  } catch (err) { if (err.code !== '23505') throw err; }
+  if (!row) return res.status(400).send(badLink());
+  const { rows: [u] } = await q('SELECT email FROM users WHERE id = $1', [row.user_id]);
+  // Tell the account address, so an unwanted addition gets noticed.
+  sendMail({ from: config.systemFrom, to: u.email, subject: 'A login email was added', text: `${row.email} can now log in to your account. If this was not you, remove it from My profile and reset your password.` })
+    .catch((err) => console.error('[add-email] notice failed:', err.message));
+  res.send(page('Login email', '<h1>Email added</h1><p><a href="/">Log in</a></p>'));
+});
+
 // ---------- hosted signup form with double opt-in ----------
 const subLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
 const tooMany = (req, res) => res.status(429).send(page('Too many requests', '<h1>Too many requests</h1><p class="muted">Please try again later.</p>'));
