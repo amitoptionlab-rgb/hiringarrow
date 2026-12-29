@@ -5,7 +5,7 @@ import dns from 'node:dns/promises';
 import { parse } from 'csv-parse/sync';
 import rateLimit from 'express-rate-limit';
 import { config } from './config.js';
-import { q, tx, HttpError } from './db.js';
+import { q, tx, pool, HttpError } from './db.js';
 import { enqueueMessages } from './queue.js';
 import { checkEmail, mapLimit } from './lib/validate.js';
 import { segmentSql } from './lib/segment.js';
@@ -15,6 +15,8 @@ import { enrollSafe } from './lib/automation.js';
 import { automations } from './automations.js';
 import { aiRouter } from './ai.js';
 import { team } from './team.js';
+import { emails } from './emails.js';
+import { findUserByEmail } from './lib/identity.js';
 import { consultants } from './consultants.js';
 import crypto from 'node:crypto';
 import { parseContactsFile, ImportError } from './lib/import-parse.js';
@@ -53,8 +55,7 @@ api.post('/auth/signup', authLimiter, async (req, res) => {
   if (config.blockFreeEmail && isFreeEmail(email)) throw new HttpError(400, 'Please use your company email. Gmail, Yahoo and other free email addresses are not allowed.');
   const hash = await bcrypt.hash(password, 11);
   const user = await tx(async (c) => {
-    const { rows: [dup] } = await c.query('SELECT 1 FROM users WHERE email = $1', [email]);
-    if (dup) throw new HttpError(409, 'An account with this email already exists. Log in instead.');
+    if (await findUserByEmail(c, email)) throw new HttpError(409, 'An account with this email already exists. Log in instead.');
     const dd = await c.query("SELECT 1 FROM users WHERE email_verified_at IS NOT NULL AND lower(split_part(email::text, '@', 2)) = $1 LIMIT 1", [email.split('@')[1]]);
     if (config.oneCompanyPerDomain && dd.rows.length) throw new HttpError(409, 'A company account for this email domain already exists. Ask your account owner to add you.');
     const { rows: [plan] } = await c.query(`SELECT id FROM plans WHERE code = 'free'`);
@@ -78,7 +79,7 @@ api.post('/auth/signup', authLimiter, async (req, res) => {
 
 api.post('/auth/login', authLimiter, async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
-  const { rows: [u] } = await q('SELECT id, tenant_id, role, password_hash, email_verified_at FROM users WHERE email = $1', [email]);
+  const u = await findUserByEmail(pool, email);
   const ok = u ? await bcrypt.compare(String(req.body.password || ''), u.password_hash) : await bcrypt.compare('x', '$2a$11$invalidinvalidinvalidinvalidinvalidinvalidinvalidinvalidin');
   if (!u || !ok) {
     await audit(req, 'auth.login', { tenantId: u?.tenant_id, userId: u?.id, success: false, details: { email, reason: u ? 'bad_password' : 'unknown_email' }, issueDevice: true });
@@ -95,7 +96,7 @@ api.post('/auth/login', authLimiter, async (req, res) => {
 
 api.post('/auth/forgot', authLimiter, resetLimiter, async (req, res) => {
   const email = need(req.body.email, 'Enter your email.').toLowerCase();
-  const { rows: [u] } = await q('SELECT id, tenant_id, password_hash FROM users WHERE email = $1', [email]);
+  const u = await findUserByEmail(pool, email);
   await audit(req, 'auth.reset_request', { tenantId: u?.tenant_id, userId: u?.id, success: !!u, details: { email }, issueDevice: true });
   // Not awaited, and the same answer either way: the reply must not reveal which emails have accounts.
   if (u) sendResetMail(email, signReset(u.id, u.password_hash, RESET_TTL_SEC));
@@ -137,6 +138,7 @@ api.use((req, res, next) => {
   next();
 });
 api.use('/team', team);
+api.use('/me/emails', emails);
 const tid = (req) => req.user.tid;
 const testLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => req.user.tid, message: { error: 'Too many test emails. Try again in an hour.' } });
 api.use('/automations', automations);

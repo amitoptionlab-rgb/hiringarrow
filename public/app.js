@@ -1264,7 +1264,9 @@ async function profilePage(id) {
   const rows = bench?.rows || [];
   const steps = [u.photo, u.full_name, u.headline, u.location, u.about], done = steps.filter(Boolean).length;
   const jump = (label, cls) => `<button type="button" class="${cls}" data-c="tab" data-t="mine" data-go="1">${label}</button>`;
-  const side = (u.mine && done < steps.length ? `<div class="panel"><h3>Profile ${done * 20}% complete</h3><progress max="100" value="${done * 20}"></progress><p class="muted small">A photo and headline help recruiters recognise you.</p></div>` : '')
+  const mails = u.mine ? await api('/me/emails').catch(() => null) : null;
+  const logins = mails ? `<div class="panel"><h3>Login emails</h3><div class="prof-item small">${esc(mails.primary)} <span class="muted">(account)</span></div>${mails.extra.map((m) => `<div class="prof-item small">${esc(m.email)} <span class="muted">${m.verified ? '' : '(not confirmed)'}</span> <button type="button" class="ghost small" data-c="em-del" data-id="${m.id}">Remove</button></div>`).join('')}${mails.extra.some((m) => m.verified) ? '' : '<p class="muted small">Add your personal Gmail so you keep this account if your company email stops working.</p>'}<button type="button" class="ghost small" data-c="em-add">Add email</button></div>` : '';
+  const side = logins + (u.mine && done < steps.length ? `<div class="panel"><h3>Profile ${done * 20}% complete</h3><progress max="100" value="${done * 20}"></progress><p class="muted small">A photo and headline help recruiters recognise you.</p></div>` : '')
     + (others.length ? `<div class="panel"><h3>Latest hotlists</h3>${others.map((h) => `<div class="prof-item"><button type="button" class="cname" data-c="company" data-id="${h.company_id}">${esc(h.company)}</button><div class="small">${esc(h.title)}</div></div>`).join('')}</div>` : '');
   await shell('me', `<div class="prof"><div class="prof-main"><div class="panel prof-top"><div class="prof-cover"></div>
     <div class="prof-body"><div class="prof-head"><div class="prof-photo">${cAvatar(u.full_name || u.company, u.photo, 112)}</div>
@@ -1275,6 +1277,22 @@ async function profilePage(id) {
     ${rows.length ? `<div class="panel"><div class="prof-head"><h2>Bench (${bench.total})</h2>${jump('See all', 'ghost small')}</div>${rows.slice(0, 5).map((x) => `<div class="prof-item"><button type="button" class="cname" data-c="view" data-id="${x.id}">${esc(x.full_name)}</button> <span class="muted small">${esc(x.title)}</span><div>${cChips((x.skills || []).slice(0, 6))}</div></div>`).join('')}</div>` : ''}
     ${posts.length ? `<h2>Hotlists</h2>${posts.map(cPostCard).join('')}` : `<div class="panel"><h2>Hotlists</h2><p class="muted">${!u.mine ? 'No live hotlists.' : rows.length ? 'Share your available consultants with recruiters.' : 'Add your consultants, then share them as a hotlist.'}</p>${u.mine ? jump(rows.length ? 'Post a hotlist' : 'Add consultant', '') : ''}</div>`}</div>
     ${side ? `<aside>${side}</aside>` : ''}</div>`);
+}
+
+function cEmailForm(id) {
+  modal(`<h2>${id ? 'Remove login email' : 'Add personal email'}</h2>
+    ${id ? '' : '<label>Email<input id="em-email" type="email" placeholder="you@gmail.com" autofocus></label>'}
+    <label>Your password<input id="em-pass" type="password" autocomplete="current-password"></label>
+    <div class="actions pf-end"><button type="button" class="ghost" data-c="close">Cancel</button><button type="button" data-c="em-save" data-id="${id || ''}">${id ? 'Remove' : 'Send confirmation'}</button></div>`);
+}
+
+async function cEmailSave(id) {
+  const password = $('#em-pass').value;
+  if (id) await api('/me/emails/' + id, { method: 'DELETE', body: { password } });
+  else await api('/me/emails', { method: 'POST', body: { email: $('#em-email').value, password } });
+  closeModal();
+  toast(id ? 'Removed.' : 'Check that inbox and confirm.');
+  await profilePage();
 }
 
 function cProfileEdit() {
@@ -1534,6 +1552,8 @@ document.addEventListener('click', (ev) => {
   if (c === 'company') { CS.tab = 'company'; CS.company = id; if (location.hash.startsWith('#/consultants')) return busy(null, consultantsPage); location.hash = '#/consultants'; return; }
   if (c === 'person') { location.hash = '#/me/' + id; return; }
   if (c === 'pf-edit') return cProfileEdit();
+  if (c === 'em-add' || c === 'em-del') return cEmailForm(id);
+  if (c === 'em-save') return busy(t, () => cEmailSave(id));
   if (c === 'feed-new') return cFeedNew(t.dataset.t);
   if (c === 'feed-save') return busy(t, () => cFeedSave(t.dataset.t));
   if (c === 'feed-tab') { CS.feed = t.dataset.t; return cFeedList(); }

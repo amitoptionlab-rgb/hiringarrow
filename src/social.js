@@ -7,6 +7,7 @@ import { signSession } from './lib/session.js';
 import rateLimit from 'express-rate-limit';
 import { config } from './config.js';
 import { tx } from './db.js';
+import { findUserByEmail } from './lib/identity.js';
 import { checkEmail } from './lib/validate.js';
 import { isFreeEmail } from './lib/email-policy.js';
 import { audit } from './lib/audit.js';
@@ -59,7 +60,7 @@ async function findOrCreate(provider, sub, email, displayName, pre) {
     const link = (userId) => c.query(
       `INSERT INTO user_identities (provider, provider_user_id, user_id, email) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, [provider, sub, userId, email]);
 
-    const { rows: [byEmail] } = await c.query('SELECT id, tenant_id, role, email_verified_at FROM users WHERE email = $1', [email]);
+    const byEmail = await findUserByEmail(c, email);
     if (byEmail) {
       if (!byEmail.email_verified_at) {
         // With REQUIRE_EMAIL_VERIFY on, an unverified account has never been usable: anyone could have registered this address.

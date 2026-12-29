@@ -2,7 +2,8 @@ import express from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import rateLimit from 'express-rate-limit';
-import { q, HttpError } from './db.js';
+import { q, pool, HttpError } from './db.js';
+import { findUserByEmail } from './lib/identity.js';
 import { checkEmail } from './lib/validate.js';
 import { config } from './config.js';
 import { signReset } from './lib/tokens.js';
@@ -36,6 +37,7 @@ team.post('/', inviteLimiter, async (req, res) => {
   if (email.split('@')[1] !== domain) throw new HttpError(400, `Invite people with an @${domain} email.`);
   const { rows: [{ n }] } = await q('SELECT count(*)::int AS n FROM users WHERE tenant_id = $1', [req.user.tid]);
   if (n >= MAX_USERS) throw new HttpError(400, `A company can have up to ${MAX_USERS} users.`);
+  if (await findUserByEmail(pool, email)) throw new HttpError(409, 'An account with this email already exists.');
   const hash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);   // nobody knows it until the invite is used
   const { rows: [u] } = await q(
     `INSERT INTO users (tenant_id, email, password_hash, role) VALUES ($1, $2, $3, 'member') ON CONFLICT (email) DO NOTHING RETURNING id, email, password_hash`,
