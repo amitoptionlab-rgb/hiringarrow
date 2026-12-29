@@ -72,7 +72,6 @@ function authView(mode = 'login') {
   $('#app').innerHTML = `<div class="auth"><aside class="hero"><svg class="logo" viewBox="0 0 700 150" role="img" aria-label="HiringArrow"><defs><linearGradient id="lgH" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#16324f"/><stop offset="1" stop-color="#5b7391"/></linearGradient><linearGradient id="lgA" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb347"/><stop offset="1" stop-color="#ff6a00"/></linearGradient><linearGradient id="lgS" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#1f8fff"/><stop offset="1" stop-color="#6cc4ff"/></linearGradient></defs><g transform="translate(12 8) skewX(-10)"><path class="lg-h" d="M10 30 H34 V70 H66 V30 H90 V130 H66 V92 H34 V130 H10 Z" fill="url(#lgH)"/><path class="lg-a" fill-rule="evenodd" d="M96 130 L130 30 H156 L190 130 H165 L159 110 H127 L121 130 Z M133 90 H153 L143 58 Z" fill="url(#lgA)"/><path class="lg-sw" pathLength="100" d="M2 118 C30 168 150 160 206 76" fill="none" stroke="url(#lgS)" stroke-width="9" stroke-linecap="round"/><g class="lg-ar"><path d="M168 74 L206 26" stroke="url(#lgA)" stroke-width="9" stroke-linecap="round" fill="none"/><polygon points="222,6 216,35 194,17" fill="#ff7a00"/></g></g><text class="lg-wm" x="256" y="108" font-size="62" font-weight="800" font-style="italic" font-family="Segoe UI,Arial,sans-serif"><tspan fill="#1f5fa8">Hiring</tspan><tspan fill="#ff7a00">Arrow</tspan></text></svg><span class="pill">For recruiters, vendors and bulk senders</span><div class="big">Email your vendor network. <em>Pay only when you send.</em></div><div class="aud"><input type="radio" name="aud" id="aud1" checked><label for="aud1">I'm a recruiter</label><input type="radio" name="aud" id="aud2"><label for="aud2">I'm a vendor</label><input type="radio" name="aud" id="aud3"><label for="aud3">I send bulk email</label><div class="pane p1"><div class="who">Your vendor network, in one place.</div><div class="steps"><div class="step"><i>1</i><b>Import your vendors</b><span>Add the contacts who agreed to hear from you.</span></div><div class="step"><i>2</i><b>Explore Consultant Profiles</b><span>Check consultant profiles for free.</span></div><div class="step"><i>3</i><b>Send</b><span>Pay only for the emails you send.</span></div></div><div class="out">Free to check. Pay to send.</div></div><div class="pane p2"><div class="who">Put your hotlist in front of recruiters.</div><div class="steps"><div class="step"><i>1</i><b>Upload your hotlist</b><span>Your latest hotlist, ready to send.</span></div><div class="step"><i>2</i><b>Upload resumes</b><span>Profile checks are free.</span></div><div class="step"><i>3</i><b>Send to recruiters</b><span>Replies land in your inbox.</span></div></div><div class="out">Specific emails get read.</div></div><div class="pane p3"><div class="who">Send big lists without overpaying.</div><div class="steps"><div class="step"><i>1</i><b>Pick a plan</b><span>Monthly sends are included.</span></div><div class="step"><i>2</i><b>Import your list</b><span>Unsubscribes and bounces are skipped.</span></div><div class="step"><i>3</i><b>Add credits if you need more</b><span>Only for the extra sends.</span></div></div><div class="out">Pay for what you send.</div></div></div></aside><h1>HiringArrow</h1><p class="muted">Send email to people who asked for it, and land in the inbox.</p>
   <div class="panel"><div class="tabs"><button data-mode="login" class="${mode === 'login' ? 'on' : ''}">Log in</button><button data-mode="signup" class="${mode === 'signup' ? 'on' : ''}">Create account</button></div>
   ${socialButtons()}<form data-form="auth" data-mode="${mode}">
-    ${mode === 'signup' ? '<label>Company or brand name<input name="company" required autocomplete="organization"></label>' : ''}
     <label>Email<input name="email" type="email" required autocomplete="email"></label>
     <label>Password<input name="password" type="password" required minlength="8" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}"></label>
     <button>${mode === 'login' ? 'Log in' : 'Create account'}</button></form>${mode === 'login' ? '<p class="small"><a href="#" data-act="forgot">Forgot password?</a></p>' : ''}</div></div>`;
@@ -119,7 +118,6 @@ function meter(label, value, limit, fmt, hint) {
 }
 function checklist(c) {
   const steps = [
-    [c.has_address, 'Add your business postal address', '#/settings', 'Required in every email footer by anti-spam law.'],
     [c.has_domain, 'Add your company email domain', '#/domains', 'Example: yourcompany.com. People will see your own address, like hr@yourcompany.com.'],
     [c.domain_verified, 'Prove the domain is yours', '#/domains', 'Copy 4 records into your domain provider, then press Check. Without this, mail goes to spam.'],
     [c.has_contacts, 'Import your contacts', '#/contacts', 'Upload a CSV or Excel file with people who agreed to hear from you.'],
@@ -363,6 +361,7 @@ const FIXES = [
 ];
 const issueFix = (a, cls) => (a.length ? `<ul class="issues ${cls}">${a.map((x) => { const f = FIXES.find((y) => y[0].test(x)); return `<li>${esc(x)}${f ? `<span class="fix">How to fix: ${esc(f[1])}${f[2] ? ` <a href="${f[2]}" data-act="close">${esc(f[3])}</a>` : ''}</span>` : ''}</li>`; }).join('')}</ul>` : '');
 async function reviewAndSend(btn) {
+  if (needsSenderDetails()) return askSenderDetails(() => reviewAndSend(btn));
   await busy(btn, async () => {
     const id = await saveCampaign(true); const body = collect();
     const [pf, aud] = await Promise.all([api(`/campaigns/${id}/preflight`, { method: 'POST' }), api('/audience/preview', { method: 'POST', body: { list_id: body.list_id, segment: body.segment, campaign_id: null } })]);
@@ -1698,7 +1697,7 @@ document.addEventListener('click', (ev) => {
   if (act === 'j-del') { jr.a.steps.splice(+t.dataset.i, 1); redrawSteps(); return jdirty(true); }
   if (act === 'j-up' || act === 'j-down') { const i = +t.dataset.i, j = act === 'j-up' ? i - 1 : i + 1; [jr.a.steps[i], jr.a.steps[j]] = [jr.a.steps[j], jr.a.steps[i]]; redrawSteps(); return jdirty(true); }
   if (act === 'j-save') return done(() => saveJourney());
-  if (act === 'j-on') return turnOn(t);
+  if (act === 'j-on') return needsSenderDetails() ? askSenderDetails(() => turnOn(t)) : turnOn(t);
   if (act === 'j-confirm-on') return done(async () => { const r = await api(`/automations/${id}/activate`, { method: 'POST', body: { enroll_existing: !!$('#backfill')?.checked } }); closeModal(); toast(r.enrolled ? `Journey is on. ${num(r.enrolled)} people started.` : 'Journey is on.'); render(); });
   if (act === 'j-design') {
     const i = +t.dataset.i; jr.tmpHtml = jr.a.steps[i].html;
@@ -1797,10 +1796,6 @@ fetch('/auth/providers').then((r) => r.json()).then((p) => {
   if (m) {
     token = m[1]; localStorage.setItem('dk_token', token); me = null;
     history.replaceState(null, '', location.pathname + '#/overview');
-    if (m[2]) {
-      const iv = setInterval(() => { if (me && $('#main')) { clearInterval(iv); companyStep(); } }, 300);
-      setTimeout(() => clearInterval(iv), 15000);
-    }
   }
   const err = new URLSearchParams(location.search).get('auth_error');
   if (err) {
@@ -1808,16 +1803,31 @@ fetch('/auth/providers').then((r) => r.json()).then((p) => {
     setTimeout(() => toast(AUTH_ERRORS[err] || AUTH_ERRORS.failed, true), 300);
   }
 })();
-function companyStep() {
-  modal(`<h2>One last thing</h2><p class="muted">What is your company or brand name? It is shown in your account and your email footers.</p>
-    <form id="companyform"><label>Company or brand name<input name="name" value="${esc(me.name || '')}" maxlength="100" required autofocus></label>
-    <div class="actions"><button type="button" class="ghost" data-act="close">Skip</button><button>Save</button></div></form>`);
+// Company name and postal address are asked when the owner first sends, not at signup.
+const needsSenderDetails = () => !isMember() && !(me?.postal_address || '').trim();
+let afterDetails = null;
+function askSenderDetails(next) {
+  afterDetails = next;
+  modal(`<h2>Before you send</h2><p class="muted">Every email needs your company or brand name and a postal address. Anti-spam laws require it. We ask only once.</p>
+    <form id="senderform"><label>Company or brand name<input name="name" value="${esc(me.name || '')}" maxlength="100" required autofocus></label>
+    <label>Postal address<textarea name="postal_address" maxlength="300" required style="min-height:80px;font:inherit" placeholder="Street, city, PIN code, country"></textarea></label>
+    <div class="actions"><button type="button" class="ghost" data-act="close">Cancel</button><button>Save and continue</button></div></form>`);
 }
 document.addEventListener('submit', async (ev) => {
-  const f = ev.target.closest('#companyform'); if (!f) return; ev.preventDefault();
-  const name = f.elements.name.value.trim(); if (!name) return;
-  try { await api('/tenant', { method: 'PATCH', body: { name } }); me = null; closeModal(); toast('Saved.'); render(); }
-  catch (e) { if (!e.handled) toast(e.message, true); }
+  const f = ev.target.closest('#senderform'); if (!f) return; ev.preventDefault();
+  const name = f.elements.name.value.trim(), postal_address = f.elements.postal_address.value.trim();
+  if (!name || !postal_address) return;
+  await busy(f.querySelector('button:not([type=button])'), async () => {
+    const before = me.managed_sender;
+    await api('/tenant', { method: 'PATCH', body: { name, postal_address } });
+    me = await api('/me');
+    // A HiringArrow sending address is built from the name, so swap an old one already typed in the form.
+    document.querySelectorAll('[name=from_email], [data-jf=from_email]').forEach((el) => {
+      if (before && el.value === before) { el.value = me.managed_sender; el.dispatchEvent(new Event('input', { bubbles: true })); }
+    });
+    closeModal();
+    await afterDetails?.();
+  });
 });
 
 // ---------- password reset link (/#reset=...) ----------

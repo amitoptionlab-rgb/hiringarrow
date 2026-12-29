@@ -48,11 +48,14 @@ const resetLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 3, standardHea
 api.post('/auth/signup', authLimiter, async (req, res) => {
   const email = need(req.body.email, 'Enter your email.').toLowerCase();
   const password = need(req.body.password, 'Choose a password.');
-  const company = need(req.body.company, 'Enter your company or brand name.');
+  // Company name is optional here. The real name and address are asked before the first send.
+  const given = String(req.body.company || '').trim().slice(0, 100);
   if (password.length < 8) throw new HttpError(400, 'Password must be at least 8 characters.');
   const chk = await checkEmail(email, { mx: config.verifyMx });
   if (!chk.ok) throw new HttpError(400, `That email can't be used: ${chk.reason}.`);
   if (config.blockFreeEmail && isFreeEmail(email)) throw new HttpError(400, 'Please use your company email. Gmail, Yahoo and other free email addresses are not allowed.');
+  const [local, domain] = email.split('@');
+  const company = given || (isFreeEmail(email) ? local : domain.split('.')[0].replace(/^./, (ch) => ch.toUpperCase()));
   const hash = await bcrypt.hash(password, 11);
   const user = await tx(async (c) => {
     if (await findUserByEmail(c, email)) throw new HttpError(409, 'An account with this email already exists. Log in instead.');
