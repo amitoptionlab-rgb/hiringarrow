@@ -28,7 +28,7 @@ import { sendResetMail, RESET_TTL_SEC } from './lib/reset-mail.js';
 import { signReset, verifyReset } from './lib/tokens.js';
 import { signSession, readSession } from './lib/session.js';
 import { verifyContacts } from './lib/verify-contacts.js';
-import { isFreeEmail } from './lib/email-policy.js';
+import { isFreeEmail, needsEmailVerify } from './lib/email-policy.js';
 import { audit, auditMutations } from './lib/audit.js';
 import { sesEnabled, ensureIdentity, deleteIdentity, dkimRecords } from './lib/ses.js';
 import { managedAddress, isManagedDomain } from './lib/managed-sender.js';
@@ -57,7 +57,7 @@ api.post('/auth/signup', authLimiter, async (req, res) => {
   const user = await tx(async (c) => {
     if (await findUserByEmail(c, email)) throw new HttpError(409, 'An account with this email already exists. Log in instead.');
     const dd = await c.query("SELECT 1 FROM users WHERE email_verified_at IS NOT NULL AND lower(split_part(email::text, '@', 2)) = $1 LIMIT 1", [email.split('@')[1]]);
-    if (config.oneCompanyPerDomain && dd.rows.length) throw new HttpError(409, 'A company account for this email domain already exists. Ask your account owner to add you.');
+    if (config.oneCompanyPerDomain && !isFreeEmail(email) && dd.rows.length) throw new HttpError(409, 'A company account for this email domain already exists. Ask your account owner to add you.');
     const { rows: [plan] } = await c.query(`SELECT id FROM plans WHERE code = 'free'`);
     // New accounts start in review with a small daily cap. Admin approval raises it.
     const status = config.autoApprove ? 'active' : 'review';
@@ -68,7 +68,7 @@ api.post('/auth/signup', authLimiter, async (req, res) => {
       `INSERT INTO users (tenant_id, email, password_hash, role) VALUES ($1, $2, $3, 'owner') RETURNING id, tenant_id, role`, [t.id, email, hash]);
     return u;
   });
-  if (config.requireEmailVerify) {
+  if (needsEmailVerify(email)) {
     await audit(req, 'auth.signup', { tenantId: user.tenant_id, userId: user.id, details: { email, verify_pending: true }, issueDevice: true });
     await sendVerifyMail({ id: user.id, email });
     return res.status(201).json({ verify: true, email });
@@ -85,7 +85,7 @@ api.post('/auth/login', authLimiter, async (req, res) => {
     await audit(req, 'auth.login', { tenantId: u?.tenant_id, userId: u?.id, success: false, details: { email, reason: u ? 'bad_password' : 'unknown_email' }, issueDevice: true });
     throw new HttpError(401, 'Email or password is wrong.');
   }
-  if (config.requireEmailVerify && !u.email_verified_at) {
+  if (needsEmailVerify(email) && !u.email_verified_at) {
     await sendVerifyMail({ id: u.id, email });
     await audit(req, 'auth.login', { tenantId: u.tenant_id, userId: u.id, success: false, details: { email, reason: 'unverified' }, issueDevice: true });
     return res.status(403).json({ error: 'Please confirm your email first. We just sent you a new link.' });

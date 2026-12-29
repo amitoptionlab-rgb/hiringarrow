@@ -9,7 +9,7 @@ import { config } from './config.js';
 import { tx } from './db.js';
 import { findUserByEmail } from './lib/identity.js';
 import { checkEmail } from './lib/validate.js';
-import { isFreeEmail } from './lib/email-policy.js';
+import { isFreeEmail, needsEmailVerify } from './lib/email-policy.js';
 import { audit } from './lib/audit.js';
 
 export const social = express.Router();
@@ -65,7 +65,7 @@ async function findOrCreate(provider, sub, email, displayName, pre) {
       if (!byEmail.email_verified_at) {
         // With REQUIRE_EMAIL_VERIFY on, an unverified account has never been usable: anyone could have registered this address.
         // Take it over (and lock out whatever password was set). With it off, NULL says nothing, so refuse instead of guessing.
-        if (!config.requireEmailVerify) return { error: 'account_exists' };
+        if (!needsEmailVerify(email)) return { error: 'account_exists' };
         await c.query('UPDATE users SET email_verified_at = now(), password_hash = $2 WHERE id = $1', [byEmail.id, await unusableHash()]);
       }
       await link(byEmail.id);
@@ -75,7 +75,7 @@ async function findOrCreate(provider, sub, email, displayName, pre) {
     // New account: same rules as POST /api/auth/signup. Existing users above are never blocked by these.
     if (!pre.ok) return { error: 'email_invalid' };
     if (config.blockFreeEmail && isFreeEmail(email)) return { error: 'free_email' };
-    if (config.oneCompanyPerDomain) {
+    if (config.oneCompanyPerDomain && !isFreeEmail(email)) {
       const dd = await c.query("SELECT 1 FROM users WHERE email_verified_at IS NOT NULL AND lower(split_part(email::text, '@', 2)) = $1 LIMIT 1", [email.split('@')[1]]);
       if (dd.rows.length) return { error: 'domain_taken' };
     }

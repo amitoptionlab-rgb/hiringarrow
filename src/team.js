@@ -5,6 +5,7 @@ import rateLimit from 'express-rate-limit';
 import { q, pool, HttpError } from './db.js';
 import { findUserByEmail } from './lib/identity.js';
 import { checkEmail } from './lib/validate.js';
+import { isFreeEmail } from './lib/email-policy.js';
 import { config } from './config.js';
 import { signReset } from './lib/tokens.js';
 import { sendInviteMail, INVITE_TTL_SEC } from './lib/invite-mail.js';
@@ -33,6 +34,7 @@ team.post('/', inviteLimiter, async (req, res) => {
   if (!chk.ok) throw new HttpError(400, `That email can't be used: ${chk.reason}.`);
   // Same domain as the owner, so invites cannot be used to mail strangers.
   const { rows: [me] } = await q('SELECT email FROM users WHERE id = $1', [req.user.uid]);
+  if (isFreeEmail(me.email)) throw new HttpError(400, 'Team invites need a company email account. Free email accounts cannot invite people.');
   const domain = String(me.email).split('@')[1].toLowerCase();
   if (email.split('@')[1] !== domain) throw new HttpError(400, `Invite people with an @${domain} email.`);
   const { rows: [{ n }] } = await q('SELECT count(*)::int AS n FROM users WHERE tenant_id = $1', [req.user.tid]);
