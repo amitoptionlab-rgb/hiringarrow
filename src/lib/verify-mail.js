@@ -8,7 +8,7 @@ export const VERIFY_TTL_SEC = 24 * 60 * 60;
 // Never throws: a mail problem must not break signup/login. The user can log in again to get a fresh link.
 export async function sendVerifyMail({ id, email }) {
   const link = config.baseUrl + "/verify/" + signTimed("v", id, VERIFY_TTL_SEC);
-  if (config.mailDriver !== "smtp") console.log("[verify] link for " + email + ": " + link);
+  if (config.mailDriver === "log") console.log("[verify] link for " + email + ": " + link);
   try {
     await sendMail({
       from: config.systemFrom,

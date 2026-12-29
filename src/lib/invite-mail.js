@@ -7,7 +7,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 // Never throws: the member is already added, and the owner can press "Send again".
 export async function sendInviteMail(email, company, token) {
   const link = config.baseUrl + '/#invite=' + token;
-  if (config.mailDriver !== 'smtp') console.log('[invite] link for ' + email + ': ' + link);
+  if (config.mailDriver === 'log') console.log('[invite] link for ' + email + ': ' + link);
   try {
     await sendMail({
       from: config.systemFrom,

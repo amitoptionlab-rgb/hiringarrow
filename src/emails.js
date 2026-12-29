@@ -41,7 +41,7 @@ emails.post('/', limiter, async (req, res) => {
   const { rows: [row] } = await q(
     `INSERT INTO user_emails (user_id, email) VALUES ($1, $2) ON CONFLICT (user_id, email) DO UPDATE SET email = EXCLUDED.email RETURNING id`, [req.user.uid, email]);
   const link = config.baseUrl + '/add-email/' + signTimed('ae', row.id, 24 * 60 * 60);
-  if (config.mailDriver !== 'smtp') console.log('[add-email] link for ' + email + ': ' + link);
+  if (config.mailDriver === 'log') console.log('[add-email] link for ' + email + ': ' + link);
   try {
     await sendMail({ from: config.systemFrom, to: email, subject: 'Confirm this login email',
       text: `The account ${me.email} asked to add this address as a login email.\nConfirm: ${link}\n\nThe link works for 24 hours. If this was not you, ignore this email.` });

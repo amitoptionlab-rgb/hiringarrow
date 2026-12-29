@@ -11,7 +11,7 @@ export const config = {
   baseUrl: (e.BASE_URL || 'http://localhost:3000').replace(/\/$/, ''),
   adminKey: e.ADMIN_KEY || '',
   autoApprove: e.AUTO_APPROVE === 'true',          // dev only: skip manual tenant review
-  mailDriver: e.MAIL_DRIVER || 'log',              // 'smtp' (SES/Mailpit) or 'log' (no network)
+  mailDriver: e.MAIL_DRIVER || 'log',              // 'ses' (SES API over HTTPS), 'smtp' (SES/Mailpit) or 'log' (no network)
   smtpUrl: e.SMTP_URL || '',
   smtpFallbackUrl: e.SMTP_URL_FALLBACK || '',      // second provider used when the first is down ('log' = test sink)
   // Writing help is free and built in. Optionally point it at any OpenAI-compatible endpoint (e.g. a local Ollama: http://localhost:11434/v1).
@@ -52,7 +52,8 @@ if (config.prod) {
   if (config.signSecret.startsWith('dev-') || config.signSecret.length < 32) bad.push('SIGN_SECRET');
   if (config.adminKey && config.adminKey.length < 32) bad.push('ADMIN_KEY');
   if (config.mailDriver === 'smtp' && !config.smtpUrl) bad.push('SMTP_URL');
-  if (config.mailDriver !== 'smtp') bad.push('MAIL_DRIVER=smtp (now "' + config.mailDriver + '": mails would be marked sent without leaving)');
+  if (config.mailDriver === 'ses' && !(config.ses.region && config.ses.accessKeyId && config.ses.secretAccessKey)) bad.push('AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY');
+  if (!['smtp', 'ses'].includes(config.mailDriver)) bad.push('MAIL_DRIVER=ses or smtp (now "' + config.mailDriver + '": mails would be marked sent without leaving)');
   if (!e.DATABASE_URL) bad.push('DATABASE_URL');
   if (!e.REDIS_URL) bad.push('REDIS_URL');
   if (!e.BASE_URL || !/^https:\/\//.test(config.baseUrl) || /localhost|127\.0\.0\.1/.test(config.baseUrl)) bad.push('BASE_URL (public https URL, used in every unsubscribe/tracking link)');
