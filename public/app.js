@@ -1659,7 +1659,7 @@ document.addEventListener('click', (ev) => {
   if (act === 'logout') return logout();
   if (act === 'stab') { stab = t.dataset.t; return render(); }
   if (act === 'team-resend') return done(async () => { await api('/team/' + id + '/resend', { method: 'POST' }); toast('Invite sent again.'); });
-  if (act === 'team-del') { if (!confirm('Remove this person? They will be logged out at once.')) return; return done(async () => { await api('/team/' + id, { method: 'DELETE' }); render(); }); }
+  if (act === 'team-del') { if (!confirm('Remove this person? They will be logged out at once. Company data stays here. If they added a personal login email, they keep their own account.')) return; return done(async () => { await api('/team/' + id, { method: 'DELETE' }); render(); }); }
   if (act === 'theme') { setTheme(getTheme() === 'dark' ? 'light' : 'dark'); return render(); }
   if (act === 'palette') return openPalette();
   if (act === 'pal-run') return palRun(+t.dataset.i);
