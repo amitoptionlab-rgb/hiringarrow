@@ -10,6 +10,7 @@ import { config } from './config.js';
 import { signReset } from './lib/tokens.js';
 import { sendInviteMail, INVITE_TTL_SEC } from './lib/invite-mail.js';
 import { audit } from './lib/audit.js';
+import { leaveCompany } from './lib/leave-company.js';
 
 // Mounted after auth and the owner-only guard, so only an owner or admin gets here.
 export const team = express.Router();
@@ -66,7 +67,9 @@ team.post('/:id/resend', inviteLimiter, async (req, res) => {
 
 team.delete('/:id', async (req, res) => {
   const u = await member(req);
-  await q('DELETE FROM users WHERE id = $1', [u.id]);   // their sessions stop working at once
-  await audit(req, 'team.remove', { tenantId: req.user.tid, userId: req.user.uid, details: { email: u.email } });
-  res.json({ ok: true });
+  // With a personal login email the account survives; company data always stays with the company.
+  const kept = await leaveCompany(u);
+  if (!kept) await q('DELETE FROM users WHERE id = $1', [u.id]);   // either way their old sessions stop working at once
+  await audit(req, 'team.remove', { tenantId: req.user.tid, userId: req.user.uid, details: { email: u.email, account_kept: kept } });
+  res.json({ ok: true, kept });
 });

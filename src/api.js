@@ -113,8 +113,10 @@ api.post('/auth/reset', authLimiter, async (req, res) => {
   const bad = () => new HttpError(400, 'This link is not valid or has expired. Ask for a new one.');
   const id = token.split('.')[0];
   if (!UUID.test(id)) throw bad();
-  const { rows: [u] } = await q('SELECT id, tenant_id, password_hash FROM users WHERE id = $1', [id]);
+  const { rows: [u] } = await q('SELECT id, tenant_id, password_hash, floor(extract(epoch FROM moved_at))::bigint AS moved FROM users WHERE id = $1', [id]);
   if (!u || !verifyReset(token, u.password_hash)) throw bad();
+  // A reset link sent to the old company mailbox must not work after the person has left.
+  if (u.moved !== null && Number(token.split('.')[1]) - RESET_TTL_SEC <= Number(u.moved)) throw bad();
   // The old hash in WHERE makes the link single-use even if two requests arrive together.
   // Opening the link also proves the address, so mark it verified.
   const { rowCount } = await q('UPDATE users SET password_hash = $3, email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1 AND password_hash = $2',
