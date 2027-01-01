@@ -8,7 +8,7 @@
 
 body{margin:0;font:15px/1.5 var(--font);background:var(--paper);color:var(--text)}
 /* tabular digits only where numbers must line up */
-table,.ribbon,.meter,.fr,.count,.hbar,.plan .price,.todo{font-variant-numeric:tabular-nums}
+table,.ribbon,.meter,.fr,.count,.hbar,.plan .price{font-variant-numeric:tabular-nums}
 h1{font-size:1.55rem;margin:0 0 4px;letter-spacing:-.01em}
 h2{font-size:1.05rem;margin:0 0 10px}
 p{margin:0 0 10px}
