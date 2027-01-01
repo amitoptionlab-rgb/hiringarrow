@@ -125,11 +125,13 @@ function checklist(c) {
     [c.has_sent, 'Send it', '#/campaigns', 'Send a test to yourself first.'],
   ];
   if (isMember()) return '';   // setup steps are the owner's job
+  // With a Hiringarrow sending address, own-domain setup is optional, so it is not a step.
+  if (me.managed_sender) steps.splice(0, 2);
   const done = steps.filter((s) => s[0]).length;
   if (done === steps.length) return '';
   return `<div class="panel"><h2>Get ready to send <span class="muted" style="font-weight:400">· ${done} of ${steps.length} done</span></h2><div class="progress"><i style="width:${100 * done / steps.length}%"></i></div>
   ${(() => { const n = steps.find((x) => !x[0]); return n ? `<a class="btn nextstep" href="${n[2]}">Next: ${esc(n[1])} →</a>` : ''; })()}
-  <ul class="todo">${steps.map(([ok, t, href, d]) => `<li class="${ok ? 'done' : ''}"><span class="tick" aria-hidden="true">${ok ? '✓' : ''}</span><span class="t">${ok ? esc(t) : `<a href="${href}">${esc(t)}</a>`}</span>${ok ? '' : `<span class="muted small">${esc(d)}</span>`}</li>`).join('')}</ul></div>`;
+  <ul class="todo">${steps.map(([ok, t, href, d]) => `<li class="${ok ? 'done' : ''}"><span class="tick" aria-hidden="true">${ok ? '✓' : ''}</span><span class="t">${ok ? esc(t) : `<a href="${href}">${esc(t)}</a>`}</span>${ok ? '' : `<span class="muted small">${esc(d)}</span>`}</li>`).join('')}</ul>${me.managed_sender && !c.domain_verified ? '<p class="muted small" style="margin:10px 0 0">Optional: <a href="#/domains">send from your own company address</a>.</p>' : ''}</div>`;
 }
 function dashPanels(d) {
   const bv = d.contacts.by_verification || {}, st = d.contacts.by_status || {};
@@ -249,9 +251,11 @@ const ed = { id: null, status: 'draft', html: '', mode: 'design', builder: null,
 
 async function campaignEditor(id) {
   const [lists, domains, c, camps] = await Promise.all([api('/lists'), api('/domains'), id === 'new' ? null : api('/campaigns/' + id), api('/campaigns')]);
-  const v = c || { name: 'Untitled campaign', subject: '', subject_b: null, ab_split: 50, preheader: '', from_name: me.name, from_email: '', list_id: '', html: newDesign('newsletter'), segment: null, status: 'draft' };
+  const v = c || { name: 'Untitled campaign', subject: '', subject_b: null, ab_split: 50, preheader: '', from_name: me.name, from_email: '', reply_to: '', list_id: '', html: newDesign('newsletter'), segment: null, status: 'draft' };
   Object.assign(ed, { id: c ? c.id : null, status: v.status, html: v.html, mode: 'design', builder: null, seg: v.segment ? JSON.parse(JSON.stringify(v.segment)) : { match: 'all', rules: [] }, dirty: false, codeDirty: false, camps: camps.filter((x) => x.id !== (c && c.id)) });
   const abOn = !!v.subject_b;
+  // No verified domain yet: start a new campaign on the ready-made address, so it can be sent without DNS work.
+  if (!c && me.managed_sender && !domains.some((d) => d.verified_at)) Object.assign(v, { from_email: me.managed_sender, reply_to: me.email });
   await shell('campaigns', `<form id="cform" data-form="campaign" autocomplete="off">
   <div class="sticky-actions"><div><input class="title-input" name="name" value="${esc(v.name)}" aria-label="Campaign name" required> ${c ? `<span class="badge ${esc(v.status)}">${esc(v.status.replace('_', ' '))}</span>` : ''} <span class="muted small" id="dirty"></span></div>
     <div class="actions">${aiButton()}<button type="button" class="ghost" data-act="ed-save">Save</button><button type="button" class="ghost" data-act="ed-test">Send test to me</button><button type="button" data-act="ed-send">Review &amp; send</button></div></div>
@@ -416,6 +420,8 @@ async function contacts() {
 
 // ---------- domains ----------
 const dnsRes = {};
+// Plain-text DNS instructions the user can forward to whoever manages the domain.
+const itNote = (d) => `Please add these DNS records for ${d.domain}:\n\n` + [d.ownership_record, ...(d.dkim_records || [])].map((r) => `Type: ${r.type}\nName: ${r.host}\nValue: ${r.value}`).join('\n\n');
 async function domains() {
   const ds = await api('/domains');
   const st = (ok, known) => !known ? '<span class="badge pending">not checked yet</span>' : `<span class="badge ${ok ? 'ok' : 'no'}">${ok ? '✓ found' : 'not found yet'}</span>`;
@@ -423,6 +429,7 @@ async function domains() {
   const rec = (r, ok, known) => `<tr><td><code>${esc(r.type)}</code></td><td><code>${esc(r.host)}</code><br>${cp(r.host)}</td><td><code>${esc(r.value)}</code><br>${cp(r.value)}</td><td>${st(ok, known)}</td></tr>`;
   const ready = ds.filter((d) => d.verified_at), todo = ds.filter((d) => !d.verified_at);
   await shell('domains', `<div class="head"><div><h1>Your email domain</h1><p class="muted">People will see your own address (like hr@yourcompany.com), not ours. To keep it out of spam, prove you own the domain. It takes 3 steps.</p></div></div>
+  ${me.managed_sender ? `<div class="panel"><h2>This step is optional</h2><p>You can send now from <code>${esc(me.managed_sender)}</code>. Replies come to your own inbox.</p><a class="btn" href="#/campaigns/new" style="text-decoration:none">Create an email</a></div>` : ''}
   ${ready.map((d) => `<div class="panel"><h2>✓ ${esc(d.domain)} is ready</h2><p>You can now send from any address at <b>${esc(d.domain)}</b>, for example <code>hr@${esc(d.domain)}</code>.</p>
   <div class="actions"><a class="btn" href="#/campaigns/new" style="text-decoration:none">Create an email</a><button class="small danger ghost" data-act="deldomain" data-id="${d.id}">Remove domain</button></div></div>`).join('')}
   <div class="panel"><h2>Step 1 · Add your domain</h2><p class="muted">Type the part after the @ in your company email. For hr@acmehire.com that is <b>acmehire.com</b>.</p>
@@ -431,6 +438,7 @@ async function domains() {
   <p>Open the website where you bought the domain (GoDaddy, Cloudflare, Hostinger, BigRock and so on), go to <b>DNS settings</b>, and add each row below. Use the Copy buttons. Changes can take 5 to 30 minutes.</p>
   <div class="tablewrap"><table class="dnsrec"><thead><tr><th>Type</th><th>Name / Host</th><th>Value</th><th>Status</th></tr></thead><tbody>${[rec(d.ownership_record, known && r.owner, known), ...(d.dkim_records || []).map((x) => rec(x, known && r.dkim, known))].join('')}</tbody></table></div>
   ${(d.dkim_records || []).length ? '' : '<p class="muted">3 more records (CNAME) will appear here after you press the button below once.</p>'}
+  <p>Someone else manages your website? ${cp(itNote(d))} these instructions and send them to that person.</p>
   <h2 style="margin-top:16px">Step 3 · Check</h2><div class="actions"><button data-act="dnscheck" data-id="${d.id}">I added them. Check now</button><button class="small danger ghost" data-act="deldomain" data-id="${d.id}">Remove domain</button></div></div>`; }).join('')}
   <details class="panel"><summary>Advanced: better inbox placement (optional)</summary>
   <p>Add a <b>DMARC</b> record (TXT on <code>_dmarc.yourcompany.com</code>): <code>v=DMARC1; p=none; rua=mailto:dmarc@yourcompany.com</code>. After a few weeks of clean reports, change <code>p=none</code> to <code>p=quarantine</code>.</p></details>`);
