@@ -73,8 +73,8 @@ api.post('/auth/signup', authLimiter, async (req, res) => {
   });
   if (needsEmailVerify(email)) {
     await audit(req, 'auth.signup', { tenantId: user.tenant_id, userId: user.id, details: { email, verify_pending: true }, issueDevice: true });
-    await sendVerifyMail({ id: user.id, email });
-    return res.status(201).json({ verify: true, email });
+    const mailSent = await sendVerifyMail({ id: user.id, email });
+    return res.status(201).json({ verify: true, email, mailSent });
   }
   await audit(req, 'auth.signup', { tenantId: user.tenant_id, userId: user.id, details: { email }, issueDevice: true });
   res.status(201).json({ token: await signSession(user) });
@@ -89,9 +89,9 @@ api.post('/auth/login', authLimiter, async (req, res) => {
     throw new HttpError(401, 'Email or password is wrong.');
   }
   if (needsEmailVerify(email) && !u.email_verified_at) {
-    await sendVerifyMail({ id: u.id, email });
+    const mailSent = await sendVerifyMail({ id: u.id, email });
     await audit(req, 'auth.login', { tenantId: u.tenant_id, userId: u.id, success: false, details: { email, reason: 'unverified' }, issueDevice: true });
-    return res.status(403).json({ error: 'Please confirm your email first. We just sent you a new link.' });
+    return res.status(403).json({ error: mailSent ? 'Please confirm your email first. We just sent you a new link.' : 'Please confirm your email first. We could not send the link right now. Try again later.' });
   }
   await audit(req, 'auth.login', { tenantId: u.tenant_id, userId: u.id, details: { email }, issueDevice: true });
   res.json({ token: await signSession(u) });
