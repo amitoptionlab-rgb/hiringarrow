@@ -1,4 +1,5 @@
 // Extra login emails for the signed-in person. Mounted after auth at /api/me/emails.
+import { emailLayout } from './lib/email-layout.js';
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import rateLimit from 'express-rate-limit';
@@ -44,7 +45,9 @@ emails.post('/', limiter, async (req, res) => {
   if (config.mailDriver === 'log') console.log('[add-email] link for ' + email + ': ' + link);
   try {
     await sendMail({ from: config.systemFrom, to: email, subject: 'Confirm this login email',
-      text: `The account ${me.email} asked to add this address as a login email.\nConfirm: ${link}\n\nThe link works for 24 hours. If this was not you, ignore this email.` });
+      text: `The account ${me.email} asked to add this address as a login email.\nConfirm: ${link}\n\nThe link works for 24 hours. If this was not you, ignore this email.`,
+      html: emailLayout({ baseUrl: config.baseUrl, link, title: 'Confirm this login email', button: 'Review request',
+        intro: `The account ${me.email} asked to add this address as a login email.`, note: 'This link works for 24 hours.' }) });
   } catch (e) {
     console.error('[add-email] mail failed:', e.message);
     throw new HttpError(502, 'We could not send the confirmation email. Try again.');
