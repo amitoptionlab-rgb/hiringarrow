@@ -8,7 +8,7 @@ const LIMITS = { bounce: 5, complaint: 0.3, unsub: 5 };   // auto-pause %
 const WARN   = { bounce: 3, complaint: 0.1, unsub: 2 };   // warning %
 const EVERY_MS = 10 * 60 * 1000;
 
-async function alert(msg) {
+export async function alert(msg) {
   console.warn('[auto-pause]', msg);
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chat = process.env.TELEGRAM_CHAT_ID;
@@ -27,13 +27,16 @@ export async function checkTenants() {
     `SELECT tenant_id, name, sent_7d, complaints_7d, bounce_pct, complaint_pct, unsub_pct
        FROM tenant_health
       WHERE status = 'active' AND sent_7d >= $1`,
-    [MIN_SAMPLE]
+    [20]
   );
 
   for (const r of rows) {
     const b = Number(r.bounce_pct ?? 0);
     const c = Number(r.complaint_pct ?? 0);
     const u = Number(r.unsub_pct ?? 0);
+
+    // Below the normal sample size, act only on a clearly dirty list.
+    if (Number(r.sent_7d) < MIN_SAMPLE && !(b > 10 && Number(r.sent_7d) * b / 100 >= 10)) continue;
 
     const reasons = [];
     if (b >= LIMITS.bounce) reasons.push(`bounce ${b}%`);
