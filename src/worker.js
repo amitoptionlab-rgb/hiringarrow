@@ -10,6 +10,7 @@ import { startCampaign } from './lib/campaign-send.js';
 import { bulkHeaders } from './lib/headers.js';
 import { automationTick } from './lib/automation.js';
 import { startAutoPause } from './autoPause.js';
+import { platformTripped } from './lib/platform-guard.js';
 
 const circuitCache = new Map(); // campaignId -> { at, tripped }
 
@@ -24,7 +25,8 @@ async function circuitTripped(campaignId) {
      FROM messages WHERE campaign_id = $1`, [campaignId]);
   const c = config.circuit;
   let reason = null;
-  if (r.sent >= c.minSample) {
+  if (r.bounced >= 10 && r.bounced / r.sent > 0.10) reason = `bounce rate ${(100 * r.bounced / r.sent).toFixed(1)}%`;
+  else if (r.sent >= c.minSample) {
     if (r.complained >= 2 && r.complained / r.sent > c.complaintRate) reason = `complaint rate ${(100 * r.complained / r.sent).toFixed(2)}%`;
     else if (r.bounced / r.sent > c.bounceRate) reason = `bounce rate ${(100 * r.bounced / r.sent).toFixed(1)}%`;
   }
@@ -86,6 +88,10 @@ async function handleJob(job) {
     return;
   }
   if (await circuitTripped(m.campaign_id)) return;
+  if (await platformTripped()) {   // paused, not failed: the owner can press Send again later
+    await q(`UPDATE campaigns SET status = 'paused' WHERE id = $1 AND kind = 'broadcast'`, [m.campaign_id]);
+    return;
+  }
 
   const { rows: sup } = await q(`SELECT 1 FROM suppressions WHERE tenant_id = $1 AND email = $2 UNION ALL SELECT 1 FROM global_suppressions WHERE email = $2`, [m.tenant_id, m.email]);
   if (sup.length || m.contact_status !== 'subscribed') {
