@@ -10,14 +10,17 @@ export async function sendVerifyMail({ id, email }) {
   const link = config.baseUrl + "/verify/" + signTimed("v", id, VERIFY_TTL_SEC);
   if (config.mailDriver === "log") console.log("[verify] link for " + email + ": " + link);
   try {
-    await sendMail({
+    const { providerMsgId } = await sendMail({
       from: config.systemFrom,
       to: email,
       subject: "Confirm your email",
       text: "Confirm your email to activate your account:\n" + link + "\n\nThis link works for 24 hours. If you did not sign up, ignore this email.",
       html: "<p>Confirm your email to activate your account:</p><p><a href=\"" + esc(link) + "\">Confirm email</a></p><p style=\"color:#777;font-size:12px\">This link works for 24 hours. If you did not sign up, ignore this email.</p>",
     });
+    console.log("[verify] mail accepted for " + email + " id " + providerMsgId);
+    return true;
   } catch (e) {
     console.error("[verify] mail failed:", e.message);
+    return false;
   }
 }
