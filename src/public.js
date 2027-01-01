@@ -19,7 +19,7 @@ main{background:#fff;max-width:440px;width:100%;border-radius:12px;overflow:hidd
 .brand{background:#16324f;color:#fff;font-weight:700;font-size:1.2rem;text-align:center;padding:20px;border-bottom:4px solid #ff9933}.body{padding:32px;overflow-wrap:anywhere}
 h1{font-size:1.5rem;line-height:1.3;color:#16324f;margin:0 0 12px}b{color:#16324f}label{display:block;color:#16324f}a{color:#1f5fa8}
 input{width:100%;padding:12px;margin:6px 0 14px;border:1px solid #9fb6cf;border-radius:8px;font:inherit}
-button,a.btn{display:block;width:100%;background:#16324f;color:#fff;border:0;padding:14px;border-radius:8px;font:700 1rem/1.4 inherit;font-family:inherit;text-align:center;text-decoration:none;cursor:pointer;margin-top:20px}
+button,a.btn{display:block;width:100%;background:#16324f;color:#fff;border:0;padding:14px;border-radius:8px;font:inherit;font-weight:700;text-align:center;text-decoration:none;cursor:pointer;margin-top:20px}
 button:hover,a.btn:hover{background:#1f5fa8}:focus-visible{outline:3px solid #ff9933;outline-offset:2px}.muted{color:#6b7f93;font-size:.9rem}</style></head><body><main>${brand ? '<div class="brand">HiringArrow</div>' : ''}<div class="body">${body}</div></main></body></html>`;
 const account = (title, body) => page(title, body, { brand: true });
 
