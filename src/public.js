@@ -12,11 +12,16 @@ export const pub = express.Router();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const page = (title, body) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
-<style>body{font:16px/1.55 system-ui,sans-serif;background:#f4f5f3;color:#1c2630;margin:0;display:grid;place-items:center;min-height:100vh}
-main{background:#fff;max-width:420px;width:calc(100% - 32px);padding:32px;border-radius:6px;box-shadow:0 1px 0 #d9ddd8}
-h1{font-size:1.3rem;margin:0 0 12px}input{width:100%;box-sizing:border-box;padding:10px;margin:6px 0 14px;border:1px solid #b9c0ba;border-radius:4px;font:inherit}
-button{background:#0b6e6a;color:#fff;border:0;padding:11px 18px;border-radius:4px;font:inherit;cursor:pointer}.muted{color:#66716b;font-size:.9rem}</style></head><body><main>${body}</main></body></html>`;
+// brand: only for HiringArrow account pages. Unsubscribe and signup-form pages belong to the sender's audience.
+const page = (title, body, { brand = false } = {}) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
+<style>*{box-sizing:border-box}body{font:16px/1.55 "Segoe UI",system-ui,sans-serif;background:#eef3f9;color:#47637f;margin:0;display:grid;place-items:center;min-height:100vh;padding:16px}
+main{background:#fff;max-width:440px;width:100%;border-radius:12px;overflow:hidden;box-shadow:0 8px 24px rgba(22,50,79,.08)}
+.brand{background:#16324f;color:#fff;font-weight:700;font-size:1.2rem;text-align:center;padding:20px;border-bottom:4px solid #ff9933}.body{padding:32px;overflow-wrap:anywhere}
+h1{font-size:1.5rem;line-height:1.3;color:#16324f;margin:0 0 12px}b{color:#16324f}label{display:block;color:#16324f}a{color:#1f5fa8}
+input{width:100%;padding:12px;margin:6px 0 14px;border:1px solid #9fb6cf;border-radius:8px;font:inherit}
+button,a.btn{display:block;width:100%;background:#16324f;color:#fff;border:0;padding:14px;border-radius:8px;font:inherit;font-weight:700;text-align:center;text-decoration:none;cursor:pointer;margin-top:20px}
+button:hover,a.btn:hover{background:#1f5fa8}:focus-visible{outline:3px solid #ff9933;outline-offset:2px}.muted{color:#6b7f93;font-size:.9rem}</style></head><body><main>${brand ? '<div class="brand">HiringArrow</div>' : ''}<div class="body">${body}</div></main></body></html>`;
+const account = (title, body) => page(title, body, { brand: true });
 
 // ---------- tracking ----------
 const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
@@ -70,27 +75,27 @@ pub.post('/u/:token', async (req, res) => {
 
 // ---------- account email verification ----------
 // The button (POST) confirms, so mail scanners opening the link change nothing.
-const badVerify = () => page('Verify email', '<h1>This link is not valid or has expired</h1><p class="muted">Log in again and we will send you a new one.</p>');
+const badVerify = () => account('Verify email', '<h1>This link is not valid or has expired</h1><p class="muted">Log in again and we will send you a new one.</p>');
 pub.get('/verify/:token', async (req, res) => {
   const id = verifyTimed('v', req.params.token);
   const { rows: [u] } = id && UUID.test(id) ? await q('SELECT email FROM users WHERE id = $1', [id]) : { rows: [] };
   if (!u) return res.status(400).send(badVerify());
-  res.send(page('Verify email', `<h1>Confirm your email</h1><p>Activate the account for <b>${esc(u.email)}</b>?</p><p class="muted">Confirm only if you signed up.</p><form method="post"><button>Yes, confirm</button></form>`));
+  res.send(account('Verify email', `<h1>Confirm your email</h1><p>Activate the account for <b>${esc(u.email)}</b>?</p><p class="muted">Confirm only if you signed up.</p><form method="post"><button>Confirm email</button></form>`));
 });
 pub.post('/verify/:token', async (req, res) => {
   const id = verifyTimed('v', req.params.token);
   const { rowCount } = id && UUID.test(id) ? await q('UPDATE users SET email_verified_at = COALESCE(email_verified_at, now()) WHERE id = $1', [id]) : { rowCount: 0 };
   if (!rowCount) return res.status(400).send(badVerify());
-  res.send(page('Email verified', '<h1>Email verified</h1><p><a href="/">Log in to your account</a></p>'));
+  res.send(account('Email verified', '<h1>Email verified</h1><p>Your account is active.</p><p><a class="btn" href="/">Log in to your account</a></p>'));
 });
 
 // ---------- extra login email: the button (POST) confirms, so mail scanners opening the link change nothing ----------
-const badLink = () => page('Login email', '<h1>This link is not valid or has expired</h1><p class="muted">Add the email again from My profile.</p>');
+const badLink = () => account('Login email', '<h1>This link is not valid or has expired</h1><p class="muted">Add the email again from My profile.</p>');
 pub.get('/add-email/:token', async (req, res) => {
   const id = verifyTimed('ae', req.params.token);
   const { rows: [r] } = id && UUID.test(id) ? await q('SELECT e.email, u.email AS account FROM user_emails e JOIN users u ON u.id = e.user_id WHERE e.id = $1', [id]) : { rows: [] };
   if (!r) return res.status(400).send(badLink());
-  res.send(page('Login email', `<h1>Add login email</h1><p>Allow <b>${esc(r.email)}</b> to log in to the account <b>${esc(r.account)}</b>?</p><p class="muted">Confirm only if that is your account.</p><form method="post"><button>Yes, confirm</button></form>`));
+  res.send(account('Login email', `<h1>Add login email</h1><p>Allow <b>${esc(r.email)}</b> to log in to the account <b>${esc(r.account)}</b>?</p><p class="muted">Confirm only if that is your account.</p><form method="post"><button>Yes, confirm</button></form>`));
 });
 pub.post('/add-email/:token', async (req, res) => {
   const id = verifyTimed('ae', req.params.token);
@@ -106,7 +111,7 @@ pub.post('/add-email/:token', async (req, res) => {
   // Tell the account address, so an unwanted addition gets noticed.
   sendMail({ from: config.systemFrom, to: u.email, subject: 'A login email was added', text: `${row.email} can now log in to your account. If this was not you, remove it from My profile and reset your password.` })
     .catch((err) => console.error('[add-email] notice failed:', err.message));
-  res.send(page('Login email', '<h1>Email added</h1><p><a href="/">Log in</a></p>'));
+  res.send(account('Login email', '<h1>Email added</h1><p>You can now log in with this address.</p><a class="btn" href="/">Log in</a>'));
 });
 
 // ---------- hosted signup form with double opt-in ----------
